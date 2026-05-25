@@ -59,10 +59,9 @@ const adminNavItems: NavItem[] = [
         permission: 'Onboarding view',
     },
     {
-        title: 'Documents',
-        href: '/documents',
+        title: 'Policies',
+        href: '/hr/policies',
         icon: BookOpen,
-        permission: 'Document view',
     },
     {
         title: 'Settings',
@@ -90,6 +89,10 @@ export function AppSidebar() {
     const navItems = isEmployee ? employeeNavItems : adminNavItems;
 
     const mainNavItems = navItems.filter((item) => {
+        // Hide User Management from HR-only roles
+        if (item.title === 'User Management' && isHrAdmin && !permissions.includes('Admin')) {
+            return false;
+        }
         if (!item.permission) return true;
         return permissions.includes(item.permission);
     });

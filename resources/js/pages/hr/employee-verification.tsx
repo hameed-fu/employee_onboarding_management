@@ -1,11 +1,13 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import {
     AlertCircle,
     ArrowUpRight,
     Calendar,
     Check,
     CheckCircle2,
+    ChevronDown,
     ChevronRight,
     Clock,
     Eye,
@@ -72,6 +74,12 @@ interface Employee {
 
 interface HRProps {
     employees: Employee[];
+    meta: {
+        current_page: number;
+        last_page: number;
+        per_page: number;
+        total: number;
+    };
 }
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -121,10 +129,23 @@ const PERSONAL_ICONS: Record<string, typeof User> = {
    PAGE
    ────────────────────────────────────────────────────────────────────────── */
 export default function HrEmployeeVerification() {
-    const { employees } = usePage<HRProps>().props;
-    const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(employees[0]?.id ?? null);
-    const [searchQuery, setSearchQuery] = useState('');
-    const [filter, setFilter] = useState<FilterStatus>('all');
+    const { employees, meta } = usePage<HRProps>().props;
+    const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(() => {
+        const search = typeof window !== 'undefined' ? window.location.search : '';
+        const p = new URLSearchParams(search);
+        const sid = p.get('selected');
+        if (sid) return Number(sid);
+        return employees[0]?.id ?? null;
+    });
+    const [searchQuery, setSearchQuery] = useState(() => {
+        const search = typeof window !== 'undefined' ? window.location.search : '';
+        const p = new URLSearchParams(search);
+        return p.get('search') || '';
+    });
+    const [filter, setFilter] = useState<FilterStatus>(() => {
+        const p = new URLSearchParams(window.location.search);
+        return (p.get('filter') as FilterStatus) || 'all';
+    });
     const [notes, setNotes] = useState<Record<string, string>>({});
     const [processing, setProcessing] = useState<string | null>(null);
 
@@ -133,10 +154,24 @@ export default function HrEmployeeVerification() {
         [employees, selectedEmployeeId],
     );
 
+    const actionLabels: Record<string, string> = {
+        verify: 'verified',
+        reject: 'rejected',
+        toggle: 're-upload status updated',
+        lock: 'locked',
+    };
+
     const postAction = (actionKey: string, url: string, data: Record<string, string>) => {
         setProcessing(actionKey);
         router.post(url, data as any, {
             preserveScroll: true,
+            onSuccess: () => {
+                const label = actionLabels[actionKey.split('-')[0]] || 'updated';
+                toast.success(`Field ${label}`);
+            },
+            onError: () => {
+                toast.error('Action failed');
+            },
             onFinish: () => setProcessing(null),
         });
     };
@@ -179,47 +214,60 @@ export default function HrEmployeeVerification() {
         return { verified, pending, verificationPending, rejected, total, progress };
     };
 
-    const globalStats = useMemo(() => {
-        let needsReview = 0;
+    const navigate = (params: Record<string, string | number | undefined>) => {
+        const q: Record<string, string> = {};
+        if (params.search) q.search = params.search as string;
+        if (params.filter && params.filter !== 'all') q.filter = params.filter as string;
+        if (params.page) q.page = String(params.page);
+        router.get('/hr/employee-verification', q, { preserveState: true, replace: true });
+    };
+
+    const handleSearch = (value: string) => {
+        setSearchQuery(value);
+        navigate({ search: value, filter, page: 1 });
+    };
+
+    const handleFilterChange = (key: FilterStatus) => {
+        setFilter(key);
+        navigate({ search: searchQuery, filter: key, page: 1 });
+    };
+
+    const goToPage = (page: number) => {
+        navigate({ search: searchQuery, filter, page });
+    };
+
+    const selectEmployee = (id: number) => {
+        setSelectedEmployeeId(id);
+        const url = new URL(window.location.href);
+        url.searchParams.set('selected', String(id));
+        window.history.replaceState({}, '', url.toString());
+    };
+
+    const pageStats = useMemo(() => {
+        let toReview = 0;
         let verified = 0;
-        let total = 0;
-        let rejected = 0;
-        employees.forEach(emp => {
-            [...emp.personal, ...emp.documents].forEach(d => {
-                total += 1;
-                if (d.status === 'verification_pending') needsReview += 1;
-                if (d.status === 'verified') verified += 1;
-                if (d.status === 'rejected') rejected += 1;
-            });
-        });
-        return { needsReview, verified, total, rejected, employees: employees.length };
+        for (const emp of employees) {
+            for (const f of [...emp.personal, ...emp.documents]) {
+                if (f.status === 'verification_pending' || f.status === 'rejected') toReview++;
+                if (f.status === 'verified') verified++;
+            }
+        }
+        return { toReview, verified };
     }, [employees]);
 
-    const filteredEmployees = employees.filter(emp => {
-        const matchesSearch =
-            emp.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            emp.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            emp.department.toLowerCase().includes(searchQuery.toLowerCase());
-
-        if (!matchesSearch) return false;
-
-        const stats = getStats(emp);
-        if (filter === 'needs_review') return stats.verificationPending > 0 || stats.rejected > 0;
-        if (filter === 'in_progress') return stats.progress > 0 && stats.progress < 100;
-        if (filter === 'complete') return stats.progress === 100;
-        return true;
-    });
+    const filteredEmployees = useMemo(() => {
+        return employees.filter(emp => {
+            const stats = getStats(emp);
+            if (filter === 'needs_review') return stats.verificationPending > 0 || stats.rejected > 0;
+            if (filter === 'in_progress') return stats.progress > 0 && stats.progress < 100;
+            if (filter === 'complete') return stats.progress === 100;
+            return true;
+        });
+    }, [employees, filter]);
 
     return (
         <>
-            <Head title="Employee Verification" />
-
-            <style>{`
-                @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=Inter+Tight:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
-                .font-display { font-family: 'Fraunces', Georgia, serif; font-optical-sizing: auto; }
-                .font-sans-tight { font-family: 'Inter Tight', system-ui, sans-serif; }
-                .font-mono-tight { font-family: 'JetBrains Mono', ui-monospace, monospace; }
-            `}</style>
+            <Head title="Employee Verification" /> 
 
             <div className="font-sans-tight min-h-full bg-[#FAFAF7] dark:bg-[#0B0B0C]">
                 <div className="mx-auto max-w-[1480px] px-6 py-8 lg:px-10 lg:py-12">
@@ -241,10 +289,24 @@ export default function HrEmployeeVerification() {
                                 </p>
                             </div>
 
-                            <div className="grid grid-cols-3 gap-px overflow-hidden rounded-2xl border border-slate-900/10 bg-slate-900/10 dark:border-white/10 dark:bg-white/10">
-                                <StatTile label="To review" value={globalStats.needsReview} accent="amber" />
-                                <StatTile label="Verified" value={globalStats.verified} accent="emerald" />
-                                <StatTile label="Flagged" value={globalStats.rejected} accent="rose" />
+                            <div className="flex items-center gap-4 rounded-2xl border border-slate-900/10 bg-white px-6 py-3 dark:border-white/10 dark:bg-[#0B0B0C]">
+                                <div className="flex items-center gap-2">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                    <span className="font-mono-tight text-[11px] uppercase tracking-[0.16em] text-slate-500">To review</span>
+                                    <span className="font-display text-lg font-medium tabular-nums text-slate-900 dark:text-white">{pageStats.toReview}</span>
+                                </div>
+                                <span className="text-slate-300 dark:text-slate-600">·</span>
+                                <div className="flex items-center gap-2">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                    <span className="font-mono-tight text-[11px] uppercase tracking-[0.16em] text-slate-500">Verified</span>
+                                    <span className="font-display text-lg font-medium tabular-nums text-slate-900 dark:text-white">{pageStats.verified}</span>
+                                </div>
+                                <span className="text-slate-300 dark:text-slate-600">·</span>
+                                <div className="flex items-center gap-2">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                                    <span className="font-mono-tight text-[11px] uppercase tracking-[0.16em] text-slate-500">Total</span>
+                                    <span className="font-display text-lg font-medium tabular-nums text-slate-900 dark:text-white">{meta.total}</span>
+                                </div>
                             </div>
                         </div>
                     </header>
@@ -252,15 +314,15 @@ export default function HrEmployeeVerification() {
                     {/* ── MAIN GRID ──────────────────────────────────────────────────── */}
                     <div className="grid gap-8 lg:grid-cols-12">
                         {/* Sidebar */}
-                        <aside className="lg:col-span-4 xl:col-span-3">
-                            <div className="sticky top-6 space-y-4">
+                        <aside className="lg:col-span-4 xl:col-span-3 self-start sticky top-6">
+                            <div className="space-y-4">
                                 <div className="relative">
                                     <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                                     <input
                                         type="text"
-                                        placeholder="Search by name, email, team…"
+                                        placeholder="Search by name, email…"
                                         value={searchQuery}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        onChange={(e) => handleSearch(e.target.value)}
                                         className="w-full rounded-xl border border-slate-900/10 bg-white py-3 pl-11 pr-4 text-sm text-slate-900 placeholder:text-slate-400 transition focus:border-slate-900 focus:outline-none focus:ring-4 focus:ring-slate-900/5 dark:border-white/10 dark:bg-white/5 dark:text-white dark:focus:border-white/30 dark:focus:ring-white/5"
                                     />
                                 </div>
@@ -275,7 +337,7 @@ export default function HrEmployeeVerification() {
                                         <button
                                             key={f.key}
                                             type="button"
-                                            onClick={() => setFilter(f.key)}
+                                            onClick={() => handleFilterChange(f.key)}
                                             className={`rounded-full border px-3 py-1.5 text-xs font-medium transition ${filter === f.key
                                                     ? 'border-slate-900 bg-slate-900 text-white dark:border-white dark:bg-white dark:text-slate-900'
                                                     : 'border-slate-900/10 bg-white text-slate-600 hover:border-slate-900/30 dark:border-white/10 dark:bg-white/5 dark:text-slate-400 dark:hover:border-white/30'
@@ -287,80 +349,155 @@ export default function HrEmployeeVerification() {
                                 </div>
 
                                 <div className="overflow-hidden rounded-2xl border border-slate-900/10 bg-white dark:border-white/10 dark:bg-white/[0.03]">
-                                    <div className="border-b border-slate-900/5 px-4 py-3 dark:border-white/5">
-                                        <p className="font-mono-tight text-[10px] uppercase tracking-[0.18em] text-slate-500">
-                                            {filteredEmployees.length} {filteredEmployees.length === 1 ? 'person' : 'people'}
+                                    <div className="flex items-center justify-between border-b border-slate-900/5 px-5 py-3.5 dark:border-white/5">
+                                        <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                                            {meta.total} {meta.total === 1 ? 'person' : 'people'}
                                         </p>
+                                        <div className="flex items-center gap-2">
+                                            {filter !== 'all' && (
+                                                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/5 text-[9px] font-bold text-slate-500 dark:bg-white/10 dark:text-slate-400">
+                                                    {filteredEmployees.length}
+                                                </span>
+                                            )}
+                                        </div>
                                     </div>
                                     <div className="max-h-[calc(100vh-340px)] overflow-y-auto">
                                         {filteredEmployees.length === 0 && (
-                                            <div className="px-4 py-12 text-center">
-                                                <p className="text-sm text-slate-500">No employees match this filter.</p>
+                                            <div className="flex flex-col items-center px-4 py-16">
+                                                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 dark:bg-white/5">
+                                                    <Search className="h-5 w-5 text-slate-400" />
+                                                </div>
+                                                <p className="mt-3 text-sm font-medium text-slate-700 dark:text-slate-300">No matches found</p>
+                                                <p className="mt-0.5 text-xs text-slate-500">Try a different search or filter.</p>
                                             </div>
                                         )}
                                         {filteredEmployees.map((employee, idx) => {
                                             const stats = getStats(employee);
                                             const isSelected = selectedEmployeeId === employee.id;
                                             const needsAttention = stats.verificationPending > 0 || stats.rejected > 0;
+                                            const joiningDate = new Date(employee.joiningDate);
+                                            const avatarColors = [
+                                                'from-violet-500 to-purple-600',
+                                                'from-emerald-500 to-teal-600',
+                                                'from-amber-500 to-orange-600',
+                                                'from-sky-500 to-blue-600',
+                                                'from-rose-500 to-pink-600',
+                                                'from-cyan-500 to-teal-600',
+                                                'from-fuchsia-500 to-purple-600',
+                                                'from-lime-500 to-emerald-600',
+                                            ];
 
                                             return (
                                                 <button
                                                     key={employee.id}
                                                     type="button"
-                                                    onClick={() => setSelectedEmployeeId(employee.id)}
-                                                    className={`group relative block w-full border-b border-slate-900/5 px-4 py-4 text-left transition last:border-b-0 dark:border-white/5 ${isSelected
-                                                            ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                                                            : 'hover:bg-slate-900/[0.02] dark:hover:bg-white/[0.03]'
+                                                    onClick={() => selectEmployee(employee.id)}
+                                                    className={`group relative block w-full border-b border-slate-900/5 px-5 py-4 text-left transition last:border-b-0 dark:border-white/5 ${isSelected
+                                                            ? 'bg-indigo-50/70 dark:bg-indigo-500/5'
+                                                            : 'hover:bg-slate-50 dark:hover:bg-white/[0.02]'
                                                         }`}
                                                 >
-                                                    {needsAttention && !isSelected && (
-                                                        <span className="absolute left-0 top-1/2 h-8 w-0.5 -translate-y-1/2 bg-amber-500" />
+                                                    {needsAttention && (
+                                                        <span className={`absolute left-0 top-1/2 h-10 w-0.5 -translate-y-1/2 rounded-r-full transition-all ${isSelected ? 'bg-amber-500' : 'bg-amber-400'}`} />
                                                     )}
 
-                                                    <div className="flex items-start gap-3">
-                                                        <Avatar name={employee.name} inverted={isSelected} />
+                                                    <div className="flex items-start gap-3.5">
+                                                        <div className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-linear-to-br text-sm font-bold text-white shadow-xs ${avatarColors[idx % avatarColors.length]}`}>
+                                                            {employee.name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase()}
+                                                            {stats.verificationPending > 0 && (
+                                                                <span className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-[8px] font-bold text-white ring-2 ring-white dark:ring-slate-900">
+                                                                    {stats.verificationPending}
+ Oz
+                                                                </span>
+                                                            )}
+                                                        </div>
+
                                                         <div className="min-w-0 flex-1">
                                                             <div className="flex items-baseline justify-between gap-2">
-                                                                <p className={`truncate font-medium ${isSelected ? '' : 'text-slate-900 dark:text-white'}`}>
-                                                                    {employee.name}
-                                                                </p>
-                                                                <span className={`font-mono-tight text-[10px] tabular-nums ${isSelected ? 'opacity-70' : 'text-slate-400'}`}>
-                                                                    {String(idx + 1).padStart(2, '0')}
-                                                                </span>
-                                                            </div>
-                                                            <p className={`mt-0.5 truncate text-xs ${isSelected ? 'opacity-70' : 'text-slate-500'}`}>
-                                                                {employee.role ?? employee.department}
-                                                            </p>
-
-                                                            <div className="mt-3 flex items-center gap-2">
-                                                                <div className={`h-1 flex-1 overflow-hidden rounded-full ${isSelected ? 'bg-white/20 dark:bg-slate-900/20' : 'bg-slate-900/10 dark:bg-white/10'}`}>
-                                                                    <div
-                                                                        className={`h-full rounded-full transition-all ${isSelected ? 'bg-white dark:bg-slate-900' : 'bg-slate-900 dark:bg-white'}`}
-                                                                        style={{ width: `${stats.progress}%` }}
-                                                                    />
+                                                                <div className="min-w-0">
+                                                                    <p className={`truncate text-sm font-semibold leading-tight ${
+                                                                        isSelected ? 'text-indigo-900 dark:text-indigo-200' : 'text-slate-900 dark:text-white'
+                                                                    }`}>
+                                                                        {employee.name}
+                                                                    </p>
+                                                                    <p className={`mt-0.5 truncate text-xs ${
+                                                                        isSelected ? 'text-indigo-600/70 dark:text-indigo-300/70' : 'text-slate-500'
+                                                                    }`}>
+                                                                        {employee.role ?? employee.department}
+                                                                        <span className="mx-1.5 inline-block h-0.5 w-0.5 rounded-full align-middle opacity-40" />
+                                                                        {joiningDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                                                                    </p>
                                                                 </div>
-                                                                <span className={`font-mono-tight text-[10px] tabular-nums ${isSelected ? 'opacity-80' : 'text-slate-500'}`}>
+                                                            </div>
+
+                                                            <div className="mt-2.5 flex items-center gap-2.5">
+                                                                <div className="flex-1">
+                                                                    <div className={`h-1.5 overflow-hidden rounded-full ${
+                                                                        isSelected ? 'bg-indigo-200/60 dark:bg-indigo-400/20' : 'bg-slate-200 dark:bg-white/10'
+                                                                    }`}>
+                                                                        <div
+                                                                            className={`h-full rounded-full transition-all duration-500 ${
+                                                                                stats.progress === 100
+                                                                                    ? 'bg-emerald-500'
+                                                                                    : isSelected
+                                                                                        ? 'bg-indigo-600 dark:bg-indigo-400'
+                                                                                        : 'bg-slate-700 dark:bg-slate-300'
+                                                                            }`}
+                                                                            style={{ width: `${stats.progress}%` }}
+                                                                        />
+                                                                    </div>
+                                                                </div>
+                                                                <span className={`font-mono-tight text-[11px] tabular-nums font-medium ${
+                                                                    isSelected ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-500'
+                                                                }`}>
                                                                     {stats.progress}%
                                                                 </span>
                                                             </div>
 
-                                                            <div className="mt-2 flex flex-wrap items-center gap-1">
-                                                                {employee.isLocked && (
-                                                                    <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${isSelected ? 'bg-white/15 dark:bg-slate-900/15' : 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                                                                        }`}>
-                                                                        <Lock className="h-2.5 w-2.5" /> Locked
+                                                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                                                {stats.pending > 0 && (
+                                                                    <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ${
+                                                                        isSelected
+                                                                            ? 'bg-indigo-100/80 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300'
+                                                                            : 'bg-slate-100 text-slate-600 dark:bg-white/5 dark:text-slate-400'
+                                                                    }`}>
+                                                                        <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                                                                        {stats.pending} pending
                                                                     </span>
                                                                 )}
                                                                 {stats.verificationPending > 0 && (
-                                                                    <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${isSelected ? 'bg-white/15 dark:bg-slate-900/15' : 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400'
-                                                                        }`}>
+                                                                    <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ${
+                                                                        isSelected
+                                                                            ? 'bg-amber-100/80 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300'
+                                                                            : 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400'
+                                                                    }`}>
+                                                                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
                                                                         {stats.verificationPending} to review
                                                                     </span>
                                                                 )}
                                                                 {stats.rejected > 0 && (
-                                                                    <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${isSelected ? 'bg-white/15 dark:bg-slate-900/15' : 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400'
-                                                                        }`}>
+                                                                    <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ${
+                                                                        isSelected
+                                                                            ? 'bg-rose-100/80 text-rose-800 dark:bg-rose-400/15 dark:text-rose-300'
+                                                                            : 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400'
+                                                                    }`}>
+                                                                        <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
                                                                         {stats.rejected} flagged
+                                                                    </span>
+                                                                )}
+                                                                {stats.verified > 0 && stats.total > 0 && stats.verified === stats.total && (
+                                                                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400">
+                                                                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                                                        Complete
+                                                                    </span>
+                                                                )}
+                                                                {employee.isLocked && (
+                                                                    <span className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ${
+                                                                        isSelected
+                                                                            ? 'bg-indigo-100/80 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300'
+                                                                            : 'bg-slate-900/5 text-slate-600 dark:bg-white/10 dark:text-slate-400'
+                                                                    }`}>
+                                                                        <Lock className="h-2.5 w-2.5" /> Locked
                                                                     </span>
                                                                 )}
                                                             </div>
@@ -370,6 +507,29 @@ export default function HrEmployeeVerification() {
                                             );
                                         })}
                                     </div>
+                                    {meta.last_page > 1 && (
+                                        <div className="flex items-center justify-between border-t border-slate-900/5 px-5 py-3 dark:border-white/5">
+                                            <button
+                                                type="button"
+                                                disabled={meta.current_page <= 1}
+                                                onClick={() => goToPage(meta.current_page - 1)}
+                                                className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none dark:text-slate-400 dark:hover:bg-white/5"
+                                            >
+                                                Previous
+                                            </button>
+                                            <span className="text-[11px] text-slate-500 tabular-nums">
+                                                {meta.current_page} / {meta.last_page}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                disabled={meta.current_page >= meta.last_page}
+                                                onClick={() => goToPage(meta.current_page + 1)}
+                                                className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-30 disabled:pointer-events-none dark:text-slate-400 dark:hover:bg-white/5"
+                                            >
+                                                Next
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         </aside>
@@ -790,6 +950,7 @@ interface PersonalInfoPanelProps {
 function PersonalInfoPanel({ fields, isLocked, notes, processing, onNoteChange, onVerify, onReject, onToggleReupload }: PersonalInfoPanelProps) {
     const photoField = fields.find(f => f.id === 'photo');
     const otherFields = fields.filter(f => f.id !== 'photo');
+    const [photoReviewOpen, setPhotoReviewOpen] = useState(false);
 
     return (
         <div className="overflow-hidden rounded-2xl border border-slate-900/10 bg-white dark:border-white/10 dark:bg-white/[0.03]">
@@ -821,16 +982,28 @@ function PersonalInfoPanel({ fields, isLocked, notes, processing, onNoteChange, 
                             <p className="mt-2 truncate text-xs text-slate-500">Not uploaded</p>
                         )}
 
-                        <PersonalActions
-                            field={photoField}
-                            isLocked={isLocked}
-                            processing={processing === `verify-${photoField.id}` || processing === `reject-${photoField.id}`}
-                            note={notes[photoField.id] || ''}
-                            onNoteChange={(v) => onNoteChange(photoField.id, v)}
-                            onVerify={() => onVerify(photoField.id)}
-                            onReject={() => onReject(photoField.id)}
-                            onToggleReupload={() => onToggleReupload(photoField.id)}
-                        />
+                        {photoField.value && (
+                            <button
+                                type="button"
+                                onClick={() => setPhotoReviewOpen(o => !o)}
+                                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-900/10 px-3 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-white/10 dark:text-slate-400 dark:hover:bg-white/5"
+                            >
+                                {photoReviewOpen ? 'Close review' : 'Review'}
+                                <ChevronDown className={`h-3.5 w-3.5 transition ${photoReviewOpen ? 'rotate-180' : ''}`} />
+                            </button>
+                        )}
+                        {photoReviewOpen && (
+                            <PersonalActions
+                                field={photoField}
+                                isLocked={isLocked}
+                                processing={processing === `verify-${photoField.id}` || processing === `reject-${photoField.id}`}
+                                note={notes[photoField.id] || ''}
+                                onNoteChange={(v) => onNoteChange(photoField.id, v)}
+                                onVerify={() => onVerify(photoField.id)}
+                                onReject={() => onReject(photoField.id)}
+                                onToggleReupload={() => onToggleReupload(photoField.id)}
+                            />
+                        )}
                     </div>
                 )}
 
@@ -922,16 +1095,47 @@ function PersonalActions({
     onNoteChange: (v: string) => void; onVerify: () => void; onReject: () => void; onToggleReupload: () => void;
 }) {
     if (field.status === 'verified') {
-        if (!isLocked) return null;
         return (
-            <div className="mt-3 flex items-center justify-between rounded-xl border border-slate-900/10 bg-white/60 px-4 py-3 dark:border-white/10 dark:bg-white/5">
-                <div className="flex items-center gap-2">
-                    <Lock className="h-3.5 w-3.5 text-emerald-500" />
-                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        Allow re-upload
-                    </span>
+            <div className="mt-3 space-y-3 rounded-xl border border-slate-900/10 bg-slate-50/60 p-3 dark:border-white/10 dark:bg-white/5">
+                {!isLocked && (
+                    <div>
+                        <label className="font-mono-tight mb-1.5 block text-[10px] uppercase tracking-[0.16em] text-slate-500">
+                            Note for employee (optional)
+                        </label>
+                        <Textarea
+                            value={note}
+                            onChange={(e) => onNoteChange(e.target.value)}
+                            placeholder="Explain why this needs to change…"
+                            rows={2}
+                        />
+                    </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                    <div className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-100 px-3 py-2 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
+                        <ShieldCheck className="h-3.5 w-3.5" /> Verified
+                    </div>
+                    {!isLocked && (
+                        <button
+                            type="button"
+                            onClick={onReject}
+                            disabled={!field.value || processing}
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
+                        >
+                            {processing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />} Reject
+                        </button>
+                    )}
                 </div>
-                <Switch checked={!!field.reuploadEnabled} onCheckedChange={onToggleReupload} />
+                {isLocked && (
+                    <div className="flex items-center justify-between rounded-xl border border-slate-900/10 bg-white/60 px-4 py-3 dark:border-white/10 dark:bg-white/5">
+                        <div className="flex items-center gap-2">
+                            <Lock className="h-3.5 w-3.5 text-emerald-500" />
+                            <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                                Allow re-upload
+                            </span>
+                        </div>
+                        <Switch checked={!!field.reuploadEnabled} onCheckedChange={onToggleReupload} />
+                    </div>
+                )}
             </div>
         );
     }

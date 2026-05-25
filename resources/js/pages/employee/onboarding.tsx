@@ -1,5 +1,6 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import {
     AlertCircle,
     Camera,
@@ -21,6 +22,13 @@ import {
     Wallet,
     XCircle,
 } from 'lucide-react';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    TYPES (shape mirrors OnboardingController::serializeForEmployee)
@@ -52,6 +60,12 @@ interface DocumentItem {
     canEdit: boolean;
 }
 
+interface PolicyItem {
+    slug: string;
+    title: string;
+    description: string;
+}
+
 interface OnboardingProps {
     onboarding: {
         id: number;
@@ -64,6 +78,7 @@ interface OnboardingProps {
         personal: PersonalField[];
         documents: DocumentItem[];
         policy_acknowledgement: boolean;
+        policies: PolicyItem[];
     };
 }
 
@@ -106,13 +121,13 @@ const FIELD_META: Record<string, { label: string; description?: string; accept?:
         typeOptions: ['SSN', 'Tax ID (TIN)', 'Passport', "Driver's License", 'Aadhaar', 'Other'],
     },
     passport: { label: 'Passport', description: 'Valid passport (if available)', accept: '.pdf,.jpg,.jpeg,.png' },
-    work_history: { label: 'Work History', description: 'Previous experience certificates', accept: '.pdf,.doc,.docx' },
+    work_history: { label: 'Work History', description: 'Previous experience certificates', accept: '.pdf,.doc,.docx,.png,.jpeg,.jpg' },
     // Employment docs
-    offer_letter: { label: 'Offer Letter', description: 'Signed employment offer letter', accept: '.pdf,.doc,.docx' },
-    direct_deposit: { label: 'Direct Deposit Form', description: 'Bank account details', accept: '.pdf,.doc,.docx' },
-    w4_form: { label: 'W-4 Form', description: 'Federal tax withholding', accept: '.pdf,.doc,.docx' },
-    i9_form: { label: 'I-9 Form', description: 'Employment eligibility verification', accept: '.pdf,.doc,.docx' },
-    local_tax_form: { label: 'Local Tax Form', description: 'State or local tax withholding', accept: '.pdf,.doc,.docx' },
+    offer_letter: { label: 'Offer Letter', description: 'Signed employment offer letter', accept: '.pdf,.doc,.docx,.png,.jpeg,.jpg' },
+    direct_deposit: { label: 'Direct Deposit Form', description: 'Bank account details', accept: '.pdf,.doc,.docx,.png,.jpeg,.jpg' },
+    w4_form: { label: 'W-4 Form', description: 'Federal tax withholding', accept: '.pdf,.doc,.docx,.png,.jpeg,.jpg' },
+    i9_form: { label: 'I-9 Form', description: 'Employment eligibility verification', accept: '.pdf,.doc,.docx,.png,.jpeg,.jpg' },
+    local_tax_form: { label: 'Local Tax Form', description: 'State or local tax withholding', accept: '.pdf,.doc,.docx,.png,.jpeg,.jpg' },
 };
 
 const TYPE_FIELD_MAP: Record<string, string> = {
@@ -122,13 +137,12 @@ const TYPE_FIELD_MAP: Record<string, string> = {
     government_id_2: 'government_id_2_type',
 };
 
-const policies = [
-    { title: 'Employee Handbook', link: '#', description: 'Our culture, values, and how we work together.' },
-    { title: 'Non-Disclosure Agreement', link: '#', description: 'Protecting confidential company information.' },
-    { title: 'Payroll & Benefits', link: '#', description: 'Compensation, insurance, and 401K details.' },
-    { title: 'IT & Security', link: '#', description: 'Acceptable use, data security, and privacy.' },
-    { title: 'Code of Conduct', link: '#', description: 'Professional standards and ethics expectations.' },
-    { title: 'Leave Policy', link: '#', description: 'Vacation, sick, personal, and parental leave.' },
+// All required document fields — used to block submission if any are missing
+const ALL_REQUIRED_DOCS = [
+    'photo',
+    'resume', 'cover_letter', 'ug_transcript', 'pg_transcript',
+    'government_id_1', 'government_id_2', 'passport', 'work_history',
+    'offer_letter', 'direct_deposit', 'w4_form', 'i9_form', 'local_tax_form',
 ];
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -214,8 +228,10 @@ export default function EmployeeOnboarding() {
             preserveScroll: true,
             onSuccess: () => {
                 personalForm.setData('photo', null);
+                toast.success('Personal info saved');
                 if (currentStep === 1) setCurrentStep(2);
             },
+            onError: () => toast.error('Failed to save personal info'),
         });
     };
 
@@ -229,6 +245,8 @@ export default function EmployeeOnboarding() {
         router.post('/onboarding/store', data, {
             forceFormData: true,
             preserveScroll: true,
+            onSuccess: () => toast.success('Document uploaded'),
+            onError: () => toast.error('Failed to upload document'),
         });
     };
 
@@ -239,6 +257,8 @@ export default function EmployeeOnboarding() {
         router.post('/onboarding/reupload', data, {
             forceFormData: true,
             preserveScroll: true,
+            onSuccess: () => toast.success('Re-upload submitted'),
+            onError: () => toast.error('Failed to re-upload'),
         });
     };
 
@@ -247,14 +267,75 @@ export default function EmployeeOnboarding() {
         policy_acknowledgement: onboarding.policy_acknowledgement,
     });
 
+    const allDocsUploaded = ALL_REQUIRED_DOCS.every(docId => {
+        if (docId === 'photo') {
+            return !!personalById.photo?.value;
+        }
+        return !!docsById[docId]?.fileName;
+    });
+
     const submitOnboarding = (e: React.FormEvent) => {
         e.preventDefault();
-        submitForm.post('/onboarding/submit', { preserveScroll: true });
+        if (!allDocsUploaded) {
+            setCurrentStep(2);
+            return;
+        }
+        submitForm.post('/onboarding/submit', {
+            preserveScroll: true,
+            onSuccess: () => toast.success('Onboarding submitted for review'),
+            onError: () => toast.error('Submission failed'),
+        });
+    };
+
+    /* ─── STEP VALIDATION ─── */
+    const [stepError, setStepError] = useState('');
+
+    const isStepComplete = (step: number): boolean => {
+        switch (step) {
+            case 1: {
+                const required = ['first_name', 'last_name', 'date_of_birth', 'home_address', 'email', 'contact_number'];
+                const allFilled = required.every(f => !!personalById[f]?.value);
+                const hasPhoto = !!personalById.photo?.value;
+                return allFilled && hasPhoto;
+            }
+            case 2: {
+                return STEP_FILE_FIELDS[2].every(id => !!docsById[id]?.fileName);
+            }
+            case 3: {
+                return STEP_FILE_FIELDS[3].every(id => !!docsById[id]?.fileName);
+            }
+            default:
+                return true;
+        }
+    };
+
+    const stepLabels: Record<number, string> = {
+        1: 'Please fill in all personal information fields and upload a profile photo before proceeding.',
+        2: 'Please upload all onboarding documents before proceeding.',
+        3: 'Please upload all employment documents before proceeding.',
     };
 
     /* ─── NAV ─── */
-    const goPrev = () => setCurrentStep(s => Math.max(1, s - 1));
-    const goNext = () => setCurrentStep(s => Math.min(4, s + 1));
+    const goPrev = () => { setStepError(''); setCurrentStep(s => Math.max(1, s - 1)); };
+    const goNext = () => {
+        if (!isStepComplete(currentStep)) {
+            setStepError(stepLabels[currentStep] || 'Please complete all required fields before proceeding.');
+            return;
+        }
+        setStepError('');
+        setCurrentStep(s => Math.min(4, s + 1));
+    };
+
+    const handleJump = (target: number) => {
+        for (let s = currentStep; s < target; s++) {
+            if (!isStepComplete(s)) {
+                setStepError(stepLabels[s] || 'Please complete this section before proceeding.');
+                return;
+            }
+        }
+        setStepError('');
+        setCurrentStep(target);
+    };
 
     const renderErr = (form: typeof personalForm | typeof submitForm, key: string) => {
         const msg = (form.errors as Record<string, string>)[key];
@@ -299,8 +380,16 @@ export default function EmployeeOnboarding() {
                     <StatCard icon={XCircle} tone="rose" label="Needs Update" value={counts.rejected} />
                 </section>
 
+                {/* Step error banner */}
+                {stepError && (
+                    <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-500/20 dark:bg-rose-500/5 dark:text-rose-300">
+                        <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                        <p>{stepError}</p>
+                    </div>
+                )}
+
                 {/* Stepper */}
-                <Stepper currentStep={currentStep} onJump={setCurrentStep} />
+                <Stepper currentStep={currentStep} onJump={handleJump} />
 
                 {/* STEP CONTENT */}
                 {currentStep === 1 && (
@@ -435,14 +524,14 @@ export default function EmployeeOnboarding() {
                     <StepShell icon={Users} title="4. Policy Sign-off">
                         <form onSubmit={submitOnboarding} className="space-y-6 p-6">
                             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                                {policies.map((policy, i) => (
-                                    <div key={policy.title} className="flex flex-col rounded-2xl border border-slate-200 bg-slate-50 p-5 transition hover:border-indigo-300 dark:border-white/10 dark:bg-white/5">
+                                {onboarding.policies.map((policy, i) => (
+                                    <div key={policy.slug} className="flex flex-col rounded-2xl border border-slate-200 bg-slate-50 p-5 transition hover:border-indigo-300 dark:border-white/10 dark:bg-white/5">
                                         <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-linear-to-br from-indigo-500 to-purple-500 text-white">
                                             <FileText className="h-5 w-5" />
                                         </div>
                                         <h3 className="font-semibold text-slate-900 dark:text-white">{i + 1}. {policy.title}</h3>
                                         <p className="mt-1 grow text-xs text-slate-500 dark:text-slate-400">{policy.description}</p>
-                                        <a href={policy.link} className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400">
+                                        <a href={`/policies/${policy.slug}`} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400">
                                             View Document →
                                         </a>
                                     </div>
@@ -470,6 +559,15 @@ export default function EmployeeOnboarding() {
                                     </div>
                                 </div>
                             </div>
+
+                            {!allDocsUploaded && (
+                                <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/5 dark:text-amber-300">
+                                    <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                                    <p>
+                                        <strong>Documents not complete.</strong> Please upload all required documents in steps 1-3 before submitting.
+                                    </p>
+                                </div>
+                            )}
 
                             <div className="flex items-center justify-end">
                                 <button
@@ -743,6 +841,8 @@ function TextField({
      onChange: (file: File | null) => void;
  }) {
      const previewUrl = file ? URL.createObjectURL(file) : currentPhotoUrl;
+     const [reviewOpen, setReviewOpen] = useState(false);
+
      return (
          <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 dark:border-white/10 dark:bg-white/5">
              <div className="flex flex-wrap items-center justify-between gap-3">
@@ -757,23 +857,38 @@ function TextField({
                          <Camera className="h-6 w-6 text-slate-400" />
                      )}
                  </div>
-                 <div>
-                     <label className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
-                         disabled
-                             ? 'cursor-not-allowed bg-slate-200 text-slate-500 dark:bg-white/10'
-                             : 'cursor-pointer bg-indigo-600 text-white hover:bg-indigo-700'
-                     }`}>
-                         <Upload className="h-4 w-4" />
-                         {currentPhotoUrl ? 'Replace photo' : 'Upload photo'}
-                         <input type="file" accept="image/*" className="hidden" disabled={disabled} onChange={(e) => {
-                             if (e.target.files?.[0]) onChange(e.target.files[0]);
-                         }} />
-                     </label>
-                     <p className="mt-1 text-xs text-slate-500">JPG, PNG up to 2MB</p>
-                    
-                 </div>
+                     <p className="text-xs text-slate-500">JPG, PNG up to 2MB</p>
              </div>
-             {field?.status === 'rejected' && field.hrNotes && (
+             {field?.value && (
+                 <div className="mt-4 flex items-center gap-3 border-t border-slate-200 pt-4 dark:border-white/10">
+                     <button
+                         type="button"
+                         onClick={() => setReviewOpen(o => !o)}
+                         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-white/5"
+                     >
+                         {reviewOpen ? 'Close review' : 'Review'}
+                         <ChevronDown className={`h-3 w-3 transition ${reviewOpen ? 'rotate-180' : ''}`} />
+                     </button>
+                     {field?.status === 'rejected' && !reviewOpen && (
+                         <span className="inline-flex items-center gap-1 text-xs text-rose-600 dark:text-rose-400">
+                             <AlertCircle className="h-3 w-3" /> HR feedback available
+                         </span>
+                     )}
+                 </div>
+             )}
+             {reviewOpen && (
+                 <div className="mt-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-white/5">
+                     <p className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">Note for employee (optional)</p>
+                     {field?.hrNotes ? (
+                         <p className="rounded-lg border border-rose-200/60 bg-rose-50/60 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/5 dark:text-rose-300">
+                             {field.hrNotes}
+                         </p>
+                     ) : (
+                         <p className="text-xs text-slate-400">No feedback from HR yet.</p>
+                     )}
+                 </div>
+             )}
+             {!reviewOpen && field?.status === 'rejected' && field.hrNotes && (
                  <p className="mt-3 rounded-lg border border-rose-200/60 bg-rose-50/60 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/5 dark:text-rose-300">
                      <strong>HR: </strong>{field.hrNotes}
                  </p>
@@ -840,17 +955,21 @@ function DocumentCard({
             {meta.typeOptions && (
                 <div className="mb-3">
                     <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">Select type</label>
-                    <div className="relative mt-1">
-                        <select
+                    <div className="mt-1">
+                        <Select
                             value={type}
-                            onChange={(e) => handleTypeChange(e.target.value)}
+                            onValueChange={handleTypeChange}
                             disabled={!doc.canEdit}
-                            className="block w-full appearance-none rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 pr-8 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-white/10 dark:bg-white/5 dark:text-white"
                         >
-                            <option value="">— Select —</option>
-                            {meta.typeOptions.map(o => <option key={o} value={o}>{o}</option>)}
-                        </select>
-                        <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                            <SelectTrigger className="w-full">
+                                <SelectValue placeholder="— Select —" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {meta.typeOptions.map(o => (
+                                    <SelectItem key={o} value={o}>{o}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
                     </div>
                 </div>
             )}

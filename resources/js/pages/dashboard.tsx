@@ -12,6 +12,7 @@ import {
     TrendingUp,
     Users,
     XCircle,
+    Eye,
 } from 'lucide-react';
 import { dashboard } from '@/routes';
 

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Onboarding;
+use App\Models\Policy;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -88,12 +89,10 @@ class OnboardingController extends Controller
         }
 
         // Re-upload moves it back to "verification_pending" for HR to review again.
-        // Only FILE fields can be "in review". Text fields stay pending.
-        if (in_array($field, self::$fileStatusFields, true)) {
-            $onboarding->{$field . '_status'} = Onboarding::DOC_VERIFICATION_PENDING;
-        }
-        $onboarding->{$field . '_notes'} = null;
-        $onboarding->{$field . '_reupload'} = false;
+        $newStatus = in_array($field, self::$fileStatusFields, true)
+            ? Onboarding::DOC_VERIFICATION_PENDING
+            : Onboarding::DOC_PENDING;
+        $onboarding->setFieldStatus($field, $newStatus, null, false);
 
         // If the dropdown type for a doc was sent alongside the file, persist it too.
         if (isset(Onboarding::$typeFields[$field]) && $request->filled('type')) {
@@ -110,20 +109,51 @@ class OnboardingController extends Controller
     {
         $onboarding = $this->getOrCreateOnboarding();
 
+        // Require all onboarding documents to be uploaded before submission
+        $allDocFields = array_merge(Onboarding::$onboardingDocFields, Onboarding::$employmentDocFields);
+        $missingDocs = [];
+        foreach ($allDocFields as $field) {
+            $pathCol = $field . '_path';
+            if (empty($onboarding->$pathCol)) {
+                $missingDocs[] = $field;
+            }
+        }
+        // Also require photo
+        if (empty($onboarding->photo_path)) {
+            $missingDocs[] = 'photo';
+        }
+
+        if (!empty($missingDocs)) {
+            throw ValidationException::withMessages([
+                'documents' => 'Please upload all required documents before submitting. Missing: ' . implode(', ', $missingDocs),
+            ]);
+        }
+
         $request->validate([
             'policy_acknowledgement' => 'accepted',
         ], [
             'policy_acknowledgement.accepted' => 'You must acknowledge the policies to submit.',
         ]);
 
-        // Move every non-empty FILE field to verification_pending; text fields stay as-is.
-        // Only files can be "in review". Text fields are pending until HR reviews them.
+        // Personal info text fields auto-verify on submit (first_name, last_name, etc.)
+        // HR can still reject or add notes on these fields later.
+        $personalTextFields = array_filter(
+            Onboarding::$personalFields,
+            fn ($f) => $f !== 'photo',
+        );
+        foreach ($personalTextFields as $field) {
+            if ($onboarding->getFieldStatus($field) !== Onboarding::DOC_VERIFIED && $this->fieldHasValue($onboarding, $field)) {
+                $onboarding->setFieldStatus($field, Onboarding::DOC_VERIFIED, null, false, now());
+            }
+        }
+
+        // File fields (photo, docs) go to verification_pending for HR to review.
         foreach (self::$fileStatusFields as $field) {
-            if ($onboarding->{$field . '_status'} === Onboarding::DOC_VERIFIED) {
+            if ($onboarding->getFieldStatus($field) === Onboarding::DOC_VERIFIED) {
                 continue;
             }
             if ($this->fieldHasValue($onboarding, $field)) {
-                $onboarding->{$field . '_status'} = Onboarding::DOC_VERIFICATION_PENDING;
+                $onboarding->setFieldStatus($field, Onboarding::DOC_VERIFICATION_PENDING);
             }
         }
 
@@ -145,25 +175,35 @@ class OnboardingController extends Controller
 
     public function hrIndex(): Response
     {
-        $users = User::whereHas('onboarding')
-            ->with('onboarding')
-            ->get();
+        $query = User::whereHas('onboarding')
+            ->with(['onboarding.fieldStatuses']);
+
+        if ($search = request('search')) {
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('email', 'like', "%{$search}%");
+            });
+        }
+
+        $users = $query->paginate(25)->withQueryString();
 
         return Inertia::render('hr/employee-verification', [
-            'employees' => $users->map(fn (User $u) => $this->serializeForHR($u))->values(),
+            'employees' => collect($users->items())
+                ->map(fn (User $u) => $this->serializeForHR($u))
+                ->values(),
+            'meta' => [
+                'current_page' => $users->currentPage(),
+                'last_page' => $users->lastPage(),
+                'per_page' => $users->perPage(),
+                'total' => $users->total(),
+            ],
         ]);
     }
 
     public function hrVerifyField(Request $request, Onboarding $onboarding): RedirectResponse
     {
         $field = $this->validateField($request);
-
-        $onboarding->fill([
-            $field . '_status' => Onboarding::DOC_VERIFIED,
-            $field . '_verified_at' => now(),
-            $field . '_notes' => null,
-            $field . '_reupload' => false,
-        ])->save();
+        $onboarding->setFieldStatus($field, Onboarding::DOC_VERIFIED, null, false, now());
 
         return back()->with('success', 'Verified.');
     }
@@ -173,12 +213,7 @@ class OnboardingController extends Controller
         $field = $this->validateField($request);
         $note = (string) $request->input('note', 'Please re-upload or correct this item.');
 
-        $onboarding->fill([
-            $field . '_status' => Onboarding::DOC_REJECTED,
-            $field . '_notes' => $note,
-            $field . '_reupload' => true, // auto-enable re-upload on rejection
-            $field . '_verified_at' => null,
-        ])->save();
+        $onboarding->setFieldStatus($field, Onboarding::DOC_REJECTED, $note, true, null);
 
         return back()->with('success', 'Flagged for re-upload.');
     }
@@ -186,9 +221,8 @@ class OnboardingController extends Controller
     public function hrToggleReupload(Request $request, Onboarding $onboarding): RedirectResponse
     {
         $field = $this->validateField($request);
-        $current = (bool) $onboarding->{$field . '_reupload'};
-        $onboarding->{$field . '_reupload'} = !$current;
-        $onboarding->save();
+        $current = $onboarding->getFieldReupload($field);
+        $onboarding->setFieldStatus($field, $onboarding->getFieldStatus($field), null, !$current);
 
         return back()->with('success', $current ? 'Re-upload disabled.' : 'Re-upload enabled.');
     }
@@ -276,19 +310,19 @@ class OnboardingController extends Controller
             $toFill['photo_path'] = $request->file('photo')->store('onboarding/photos', 'public');
         }
 
-        // Bump status of touched FIELDS to verification_pending (unless already verified).
-        // Only FILE fields can be "in review". Text fields stay pending until HR reviews them.
+        // Personal text fields auto-verify immediately; photo goes to verification_pending.
         foreach (Onboarding::$personalFields as $field) {
             if (!in_array($field, $editable, true)) continue;
-            if ($onboarding->{$field . '_status'} === Onboarding::DOC_VERIFIED) continue;
+            if ($onboarding->getFieldStatus($field) === Onboarding::DOC_VERIFIED) continue;
 
             if ($this->personalFieldFilledFromData($field, $data)) {
-                // Only file fields (photo) get verification_pending; text fields stay pending.
                 if (in_array($field, self::$fileStatusFields, true)) {
-                    $toFill[$field . '_status'] = Onboarding::DOC_VERIFICATION_PENDING;
+                    // Photo — needs HR review
+                    $onboarding->setFieldStatus($field, Onboarding::DOC_VERIFICATION_PENDING);
+                } else {
+                    // Text fields — auto-verified
+                    $onboarding->setFieldStatus($field, Onboarding::DOC_VERIFIED, null, false, now());
                 }
-                $toFill[$field . '_reupload'] = false;
-                $toFill[$field . '_notes'] = null;
             }
         }
 
@@ -303,14 +337,14 @@ class OnboardingController extends Controller
     protected function saveStep2(Request $request, Onboarding $onboarding): RedirectResponse
     {
         $request->validate([
-            'resume' => 'nullable|file|mimes:pdf,doc,docx|max:10240',
-            'cover_letter' => 'nullable|file|mimes:pdf,doc,docx|max:10240',
+            'resume' => 'nullable|file|mimes:pdf,doc,docx,png,jpeg,jpg|max:10240',
+            'cover_letter' => 'nullable|file|mimes:pdf,doc,docx,png,jpeg,jpg|max:10240',
             'ug_transcript' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
             'pg_transcript' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
             'government_id_1' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
             'government_id_2' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
             'passport' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
-            'work_history' => 'nullable|file|mimes:pdf,doc,docx|max:10240',
+            'work_history' => 'nullable|file|mimes:pdf,doc,docx,png,jpeg,jpg|max:10240',
             'ug_degree' => 'nullable|string|max:100',
             'pg_degree' => 'nullable|string|max:100',
             'government_id_1_type' => 'nullable|string|max:100',
@@ -330,11 +364,11 @@ class OnboardingController extends Controller
     protected function saveStep3(Request $request, Onboarding $onboarding): RedirectResponse
     {
         $request->validate([
-            'offer_letter' => 'nullable|file|mimes:pdf,doc,docx|max:10240',
-            'direct_deposit' => 'nullable|file|mimes:pdf,doc,docx|max:10240',
-            'w4_form' => 'nullable|file|mimes:pdf,doc,docx|max:10240',
-            'i9_form' => 'nullable|file|mimes:pdf,doc,docx|max:10240',
-            'local_tax_form' => 'nullable|file|mimes:pdf,doc,docx|max:10240',
+            'offer_letter' => 'nullable|file|mimes:pdf,doc,docx,png,jpeg,jpg|max:10240',
+            'direct_deposit' => 'nullable|file|mimes:pdf,doc,docx,png,jpeg,jpg|max:10240',
+            'w4_form' => 'nullable|file|mimes:pdf,doc,docx,png,jpeg,jpg|max:10240',
+            'i9_form' => 'nullable|file|mimes:pdf,doc,docx,png,jpeg,jpg|max:10240',
+            'local_tax_form' => 'nullable|file|mimes:pdf,doc,docx,png,jpeg,jpg|max:10240',
         ]);
 
         $this->saveDocumentBatch($request, $onboarding, Onboarding::$employmentDocFields);
@@ -382,10 +416,8 @@ class OnboardingController extends Controller
                 }
                 $onboarding->$pathColumn = $request->file($field)->store('onboarding/documents', 'public');
 
-                if ($onboarding->{$field . '_status'} !== Onboarding::DOC_VERIFIED) {
-                    $onboarding->{$field . '_status'} = Onboarding::DOC_VERIFICATION_PENDING;
-                    $onboarding->{$field . '_notes'} = null;
-                    $onboarding->{$field . '_reupload'} = false;
+                if ($onboarding->getFieldStatus($field) !== Onboarding::DOC_VERIFIED) {
+                    $onboarding->setFieldStatus($field, Onboarding::DOC_VERIFICATION_PENDING, null, false);
                 }
             }
         }
@@ -427,7 +459,7 @@ class OnboardingController extends Controller
     protected function hasAnyReuploadEnabled(Onboarding $onboarding): bool
     {
         foreach (Onboarding::allStatusFields() as $field) {
-            if ($onboarding->{$field . '_reupload'}) {
+            if ($onboarding->getFieldReupload($field)) {
                 return true;
             }
         }
@@ -495,6 +527,7 @@ class OnboardingController extends Controller
             'personal' => $this->serializePersonal($o),
             'documents' => $this->serializeDocuments($o),
             'policy_acknowledgement' => (bool) $o->policy_acknowledgement,
+            'policies' => Policy::active()->get(['slug', 'title', 'description']),
         ];
     }
 
@@ -536,10 +569,10 @@ class OnboardingController extends Controller
                 'id' => $field,
                 'value' => $value,
                 'filePath' => $filePath,
-                'status' => $o->{$field . '_status'} ?? Onboarding::DOC_PENDING,
-                'hrNotes' => $o->{$field . '_notes'},
-                'reuploadEnabled' => (bool) ($o->{$field . '_reupload'} ?? false),
-                'verifiedAt' => optional($o->{$field . '_verified_at'})?->toIso8601String(),
+                'status' => $o->getFieldStatus($field),
+                'hrNotes' => $o->getFieldNotes($field),
+                'reuploadEnabled' => $o->getFieldReupload($field),
+                'verifiedAt' => optional($o->getFieldVerifiedAt($field))?->toIso8601String(),
                 'canEdit' => $o->canEditField($field),
             ];
         }
@@ -562,14 +595,14 @@ class OnboardingController extends Controller
             return [
                 'id' => $field,
                 'section' => $entry['section'],
-                'status' => $o->{$field . '_status'} ?? Onboarding::DOC_PENDING,
+                'status' => $o->getFieldStatus($field),
                 'fileName' => $filePath ? basename($filePath) : null,
                 'fileUrl' => $filePath ? asset('storage/' . $filePath) : null,
                 'filePath' => $filePath ? storage_path('app/public/' . $filePath) : null,
                 'selectedType' => $typeCol ? ($o->$typeCol ?? '') : null,
-                'hrNotes' => $o->{$field . '_notes'},
-                'reuploadEnabled' => (bool) ($o->{$field . '_reupload'} ?? false),
-                'verifiedAt' => optional($o->{$field . '_verified_at'})?->toIso8601String(),
+                'hrNotes' => $o->getFieldNotes($field),
+                'reuploadEnabled' => $o->getFieldReupload($field),
+                'verifiedAt' => optional($o->getFieldVerifiedAt($field))?->toIso8601String(),
                 'canEdit' => $o->canEditField($field),
             ];
         }, $all);
