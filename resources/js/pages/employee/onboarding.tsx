@@ -1,5 +1,5 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
     AlertCircle,
@@ -66,9 +66,18 @@ interface PolicyItem {
     description: string;
 }
 
+interface ReferenceItem {
+    name: string;
+    title: string;
+    company: string;
+    email: string;
+    phone: string;
+}
+
 interface OnboardingProps {
     onboarding: {
         id: number;
+        employee_id: string | null;
         status: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected';
         current_step: number;
         is_locked: boolean;
@@ -78,7 +87,14 @@ interface OnboardingProps {
         personal: PersonalField[];
         documents: DocumentItem[];
         policy_acknowledgement: boolean;
+        policy_signed_at: string | null;
         policies: PolicyItem[];
+        references: ReferenceItem[];
+        background_check_consent: boolean;
+        background_check_status: string;
+        drug_test_link: string | null;
+        drug_test_status: string;
+        pg_transcripts: string[];
     };
 }
 
@@ -122,6 +138,12 @@ const FIELD_META: Record<string, { label: string; description?: string; accept?:
     },
     passport: { label: 'Passport', description: 'Valid passport (if available)', accept: '.pdf,.jpg,.jpeg,.png' },
     work_history: { label: 'Work History', description: 'Previous experience certificates', accept: '.pdf,.doc,.docx,.png,.jpeg,.jpg' },
+    visa: {
+        label: 'Visa', description: 'Valid visa document (if applicable)',
+        accept: '.pdf,.jpg,.jpeg,.png',
+        typeOptions: ['B1/B2', 'H1B', 'L1', 'F1', 'J1', 'O1', 'TN', 'Green Card', 'Other'],
+    },
+    work_authorization: { label: 'Work Authorization', description: 'Proof of authorization to work in country', accept: '.pdf,.jpg,.jpeg,.png' },
     // Employment docs
     offer_letter: { label: 'Offer Letter', description: 'Signed employment offer letter', accept: '.pdf,.doc,.docx,.png,.jpeg,.jpg' },
     direct_deposit: { label: 'Direct Deposit Form', description: 'Bank account details', accept: '.pdf,.doc,.docx,.png,.jpeg,.jpg' },
@@ -135,6 +157,7 @@ const TYPE_FIELD_MAP: Record<string, string> = {
     pg_transcript: 'pg_degree',
     government_id_1: 'government_id_1_type',
     government_id_2: 'government_id_2_type',
+    visa: 'visa_type',
 };
 
 // All required document fields — used to block submission if any are missing
@@ -142,6 +165,7 @@ const ALL_REQUIRED_DOCS = [
     'photo',
     'resume', 'cover_letter', 'ug_transcript', 'pg_transcript',
     'government_id_1', 'government_id_2', 'passport', 'work_history',
+    'visa', 'work_authorization',
     'offer_letter', 'direct_deposit', 'w4_form', 'i9_form', 'local_tax_form',
 ];
 
@@ -150,7 +174,7 @@ const ALL_REQUIRED_DOCS = [
    ────────────────────────────────────────────────────────────────────────── */
 const STEP_FILE_FIELDS: Record<number, string[]> = {
     1: ['photo'],
-    2: ['resume', 'cover_letter', 'ug_transcript', 'pg_transcript', 'government_id_1', 'government_id_2', 'passport', 'work_history'],
+    2: ['resume', 'cover_letter', 'ug_transcript', 'pg_transcript', 'government_id_1', 'government_id_2', 'passport', 'work_history', 'visa', 'work_authorization'],
     3: ['offer_letter', 'direct_deposit', 'w4_form', 'i9_form', 'local_tax_form'],
     4: [],
 };
@@ -160,10 +184,11 @@ function computeStep(documents: DocumentItem[], personal: PersonalField[]): numb
     const photo = personal.find(f => f.id === 'photo');
     if (!photo?.value) return 1;
 
-    // Step 2: all onboarding doc files must be uploaded
+    // Step 2: all onboarding doc files must be uploaded with type selected
     for (const id of STEP_FILE_FIELDS[2]) {
         const doc = documents.find(d => d.id === id);
         if (!doc?.fileName) return 2;
+        if (TYPE_FIELD_MAP[id] && !doc.selectedType) return 2;
     }
 
     // Step 3: all employment doc files must be uploaded
@@ -208,6 +233,9 @@ export default function EmployeeOnboarding() {
         home_address: string; email: string; contact_number: string;
         emergency_contact_name: string; emergency_contact_number: string;
         photo: File | null;
+        ref1_name: string; ref1_title: string; ref1_company: string; ref1_email: string; ref1_phone: string;
+        ref2_name: string; ref2_title: string; ref2_company: string; ref2_email: string; ref2_phone: string;
+        ref3_name: string; ref3_title: string; ref3_company: string; ref3_email: string; ref3_phone: string;
     }>({
         step: 1,
         first_name: personalById.first_name?.value || '',
@@ -219,6 +247,21 @@ export default function EmployeeOnboarding() {
         emergency_contact_name: (personalById.emergency_contact?.value || '').split(' — ')[0] || '',
         emergency_contact_number: (personalById.emergency_contact?.value || '').split(' — ')[1] || '',
         photo: null,
+        ref1_name: onboarding.references[0]?.name || '',
+        ref1_title: onboarding.references[0]?.title || '',
+        ref1_company: onboarding.references[0]?.company || '',
+        ref1_email: onboarding.references[0]?.email || '',
+        ref1_phone: onboarding.references[0]?.phone || '',
+        ref2_name: onboarding.references[1]?.name || '',
+        ref2_title: onboarding.references[1]?.title || '',
+        ref2_company: onboarding.references[1]?.company || '',
+        ref2_email: onboarding.references[1]?.email || '',
+        ref2_phone: onboarding.references[1]?.phone || '',
+        ref3_name: onboarding.references[2]?.name || '',
+        ref3_title: onboarding.references[2]?.title || '',
+        ref3_company: onboarding.references[2]?.company || '',
+        ref3_email: onboarding.references[2]?.email || '',
+        ref3_phone: onboarding.references[2]?.phone || '',
     });
 
     const savePersonal = (e: React.FormEvent) => {
@@ -236,6 +279,35 @@ export default function EmployeeOnboarding() {
     };
 
     /* ─── STEPS 2 & 3 — DOC UPLOADS via independent per-doc forms ─── */
+    /* ─── PG Transcripts multiple upload ─── */
+    const [pgTranscriptFiles, setPgTranscriptFiles] = useState<File[]>([]);
+    const [isUploadingPgTranscripts, setIsUploadingPgTranscripts] = useState(false);
+
+    const uploadPgTranscript = (fileList: FileList | null) => {
+        if (!fileList) return;
+        setPgTranscriptFiles(prev => [...prev, ...Array.from(fileList)]);
+    };
+
+    const uploadPgTranscriptsBatch = async () => {
+        if (pgTranscriptFiles.length === 0) return;
+        setIsUploadingPgTranscripts(true);
+        const formData = new FormData();
+        formData.append('step', '2');
+        pgTranscriptFiles.forEach((file) => {
+            formData.append('pg_transcripts[]', file);
+        });
+        router.post('/onboarding/store-pg-transcripts', formData, {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => {
+                setPgTranscriptFiles([]);
+                toast.success('PG Transcripts uploaded');
+            },
+            onError: () => toast.error('Failed to upload PG transcripts'),
+            onFinish: () => setIsUploadingPgTranscripts(false),
+        });
+    };
+
     const uploadDoc = (docId: string, file: File | null, type?: string | null) => {
         const data: Record<string, any> = { step: docsById[docId].section === 'onboarding' ? 2 : 3 };
         if (file) data[docId] = file;
@@ -263,15 +335,20 @@ export default function EmployeeOnboarding() {
     };
 
     /* ─── STEP 4 — SUBMIT ─── */
-    const submitForm = useForm<{ policy_acknowledgement: boolean }>({
+    const [backgroundCheckChecked, setBackgroundCheckChecked] = useState(onboarding.background_check_consent);
+    const submitForm = useForm<{ policy_acknowledgement: boolean; background_check_consent: boolean }>({
         policy_acknowledgement: onboarding.policy_acknowledgement,
+        background_check_consent: onboarding.background_check_consent,
     });
 
     const allDocsUploaded = ALL_REQUIRED_DOCS.every(docId => {
         if (docId === 'photo') {
             return !!personalById.photo?.value;
         }
-        return !!docsById[docId]?.fileName;
+        const doc = docsById[docId];
+        if (!doc?.fileName) return false;
+        if (TYPE_FIELD_MAP[docId] && !doc.selectedType) return false;
+        return true;
     });
 
     const submitOnboarding = (e: React.FormEvent) => {
@@ -280,6 +357,11 @@ export default function EmployeeOnboarding() {
             setCurrentStep(2);
             return;
         }
+        if (!backgroundCheckChecked && !onboarding.background_check_consent) {
+            toast.error('You must authorize the background check to submit.');
+            return;
+        }
+        submitForm.setData('background_check_consent', backgroundCheckChecked);
         submitForm.post('/onboarding/submit', {
             preserveScroll: true,
             onSuccess: () => toast.success('Onboarding submitted for review'),
@@ -299,7 +381,12 @@ export default function EmployeeOnboarding() {
                 return allFilled && hasPhoto;
             }
             case 2: {
-                return STEP_FILE_FIELDS[2].every(id => !!docsById[id]?.fileName);
+                return STEP_FILE_FIELDS[2].every(id => {
+                    const doc = docsById[id];
+                    if (!doc?.fileName) return false;
+                    if (TYPE_FIELD_MAP[id] && !doc.selectedType) return false;
+                    return true;
+                });
             }
             case 3: {
                 return STEP_FILE_FIELDS[3].every(id => !!docsById[id]?.fileName);
@@ -311,7 +398,7 @@ export default function EmployeeOnboarding() {
 
     const stepLabels: Record<number, string> = {
         1: 'Please fill in all personal information fields and upload a profile photo before proceeding.',
-        2: 'Please upload all onboarding documents before proceeding.',
+        2: 'Please upload all onboarding documents and select their type before proceeding.',
         3: 'Please upload all employment documents before proceeding.',
     };
 
@@ -353,9 +440,18 @@ export default function EmployeeOnboarding() {
             <div className="flex h-full flex-1 flex-col gap-6 overflow-x-auto rounded-xl p-4">
                 {/* Welcome */}
                 <header>
-                    <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-                        Welcome, {userName}!
-                    </h1>
+                    <div className="flex items-center justify-between">
+                        <div>
+                            <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                                Welcome, {userName}!
+                            </h1>
+                            {onboarding.employee_id && (
+                                <p className="mt-1 text-sm font-mono text-indigo-600 dark:text-indigo-400">
+                                    Employee ID: {onboarding.employee_id}
+                                </p>
+                            )}
+                        </div>
+                    </div>
                     <p className="mt-2 text-slate-600 dark:text-slate-400">
                         {onboarding.status === 'approved'
                             ? 'Your onboarding has been verified and approved.'
@@ -475,6 +571,77 @@ export default function EmployeeOnboarding() {
                                 </div>
                             </fieldset>
 
+                            {/* Reference Contacts */}
+                            <fieldset className="rounded-xl border border-indigo-200 bg-indigo-50 p-6 dark:border-indigo-500/20 dark:bg-indigo-500/10">
+                                <legend className="px-2 text-sm font-semibold text-indigo-900 dark:text-indigo-200">
+                                    Reference Contacts (3 required)
+                                </legend>
+                                <p className="mt-1 text-xs text-indigo-500 dark:text-indigo-400">
+                                    Please provide three professional references. An auto-generated email will be sent to each reference upon submission.
+                                </p>
+
+                                {[1, 2, 3].map((num) => {
+                                    const p = (name: string) => `ref${num}_${name}` as const;
+                                    return (
+                                        <div key={num} className="mt-4 rounded-lg border border-indigo-200 bg-white p-4 dark:border-indigo-500/20 dark:bg-white/5">
+                                            <p className="mb-3 text-sm font-semibold text-indigo-800 dark:text-indigo-300">Reference #{num}</p>
+                                            <div className="grid gap-3 md:grid-cols-2">
+                                                <div>
+                                                    <label className="block text-xs font-medium text-indigo-700 dark:text-indigo-300">Name *</label>
+                                                    <input type="text"
+                                                        value={personalForm.data[p('name')]}
+                                                        onChange={(e) => personalForm.setData(p('name'), e.target.value)}
+                                                        
+                                                        className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-indigo-500/30 dark:bg-white/5 dark:text-white"
+                                                        placeholder="Full name"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-xs font-medium text-indigo-700 dark:text-indigo-300">Title</label>
+                                                    <input type="text"
+                                                        value={personalForm.data[p('title')]}
+                                                        onChange={(e) => personalForm.setData(p('title'), e.target.value)}
+                                                         
+                                                        className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-indigo-500/30 dark:bg-white/5 dark:text-white"
+                                                        placeholder="Manager, Director, etc."
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-xs font-medium text-indigo-700 dark:text-indigo-300">Company</label>
+                                                    <input type="text"
+                                                        value={personalForm.data[p('company')]}
+                                                        onChange={(e) => personalForm.setData(p('company'), e.target.value)}
+                                                        
+                                                        className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-indigo-500/30 dark:bg-white/5 dark:text-white"
+                                                        placeholder="Company name"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-xs font-medium text-indigo-700 dark:text-indigo-300">Email *</label>
+                                                    <input type="email"
+                                                        value={personalForm.data[p('email')]}
+                                                        onChange={(e) => personalForm.setData(p('email'), e.target.value)}
+                                                        
+                                                        className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-indigo-500/30 dark:bg-white/5 dark:text-white"
+                                                        placeholder="ref@example.com"
+                                                    />
+                                                </div>
+                                                <div className="md:col-span-2">
+                                                    <label className="block text-xs font-medium text-indigo-700 dark:text-indigo-300">Phone Number</label>
+                                                    <input type="tel"
+                                                        value={personalForm.data[p('phone')]}
+                                                        onChange={(e) => personalForm.setData(p('phone'), e.target.value)}
+                                                        
+                                                        className="mt-1 block w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 dark:border-indigo-500/30 dark:bg-white/5 dark:text-white"
+                                                        placeholder="+1 (555) 000-0000"
+                                                    />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </fieldset>
+
                             <div className="flex justify-end">
                                 <button
                                     type="submit"
@@ -501,6 +668,42 @@ export default function EmployeeOnboarding() {
                                     onReupload={(file, type) => reuploadField(doc.id, file, type)}
                                 />
                             ))}
+                        </div>
+                        {/* Multiple PG Transcripts */}
+                        <div className="border-t border-slate-200 px-6 py-4 dark:border-white/10">
+                            <div className="rounded-xl border border-purple-200 bg-purple-50 p-4 dark:border-purple-500/20 dark:bg-purple-500/5">
+                                <h4 className="text-sm font-semibold text-purple-800 dark:text-purple-300">Additional PG Transcripts</h4>
+                                <p className="mt-1 text-xs text-purple-500 dark:text-purple-400">Upload multiple postgraduate transcript files if applicable.</p>
+                                <div className="mt-3 flex flex-wrap items-center gap-2">
+                                    <input
+                                        type="file"
+                                        multiple
+                                        accept=".pdf,.jpg,.jpeg,.png"
+                                        className="block w-full max-w-xs text-sm text-slate-500 file:mr-2 file:rounded-lg file:border-0 file:bg-purple-100 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-purple-700 hover:file:bg-purple-200 dark:file:bg-purple-900/30 dark:file:text-purple-300"
+                                        onChange={(e) => uploadPgTranscript(e.target.files)}
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={uploadPgTranscriptsBatch}
+                                        disabled={pgTranscriptFiles.length === 0 || isUploadingPgTranscripts}
+                                        className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-purple-700 disabled:opacity-50"
+                                    >
+                                        {isUploadingPgTranscripts ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />}
+                                        Upload All
+                                    </button>
+                                </div>
+                                {onboarding.pg_transcripts && onboarding.pg_transcripts.length > 0 && (
+                                    <div className="mt-3 space-y-1">
+                                        <p className="text-xs font-medium text-purple-700 dark:text-purple-300">Uploaded transcripts:</p>
+                                        {onboarding.pg_transcripts.map((path: string, i: number) => (
+                                            <div key={i} className="flex items-center gap-2 text-xs text-purple-600 dark:text-purple-400">
+                                                <FileText className="h-3 w-3" />
+                                                <span>{path.split('/').pop()}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </StepShell>
                 )}
@@ -559,6 +762,68 @@ export default function EmployeeOnboarding() {
                                     </div>
                                 </div>
                             </div>
+
+                            {onboarding.policy_signed_at && (
+                                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-500/20 dark:bg-emerald-500/5">
+                                    <div className="flex items-center gap-2 text-sm text-emerald-800 dark:text-emerald-300">
+                                        <CheckCircle2 className="h-4 w-4" />
+                                        <strong>Policy Accepted on:</strong>
+                                        {new Date(onboarding.policy_signed_at).toLocaleDateString('en-US', {
+                                            year: 'numeric', month: 'long', day: 'numeric',
+                                            hour: '2-digit', minute: '2-digit',
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Background Check Consent */}
+                            <div className="rounded-xl border border-violet-200 bg-violet-50 p-6 dark:border-violet-500/20 dark:bg-violet-500/10">
+                                <div className="flex items-start gap-4">
+                                    <input
+                                        type="checkbox"
+                                        id="backgroundCheckConsent"
+                                        checked={backgroundCheckChecked}
+                                        onChange={(e) => setBackgroundCheckChecked(e.target.checked)}
+                                        disabled={isLocked || onboarding.status === 'approved' || onboarding.background_check_consent}
+                                        className="mt-1 h-5 w-5 rounded border-violet-300 text-violet-600 focus:ring-violet-500"
+                                    />
+                                    <div>
+                                        <label htmlFor="backgroundCheckConsent" className="text-sm font-medium text-violet-900 dark:text-violet-200">
+                                            Background Check Authorization *
+                                        </label>
+                                        <p className="mt-2 text-xs text-violet-700 dark:text-violet-300 leading-relaxed">
+                                            I authorize the company to conduct a background check, including criminal, employment, and education verification, as permitted by law.
+                                        </p>
+                                        {onboarding.background_check_status !== 'pending' && (
+                                            <p className="mt-2 text-xs font-medium text-violet-700 dark:text-violet-300">
+                                                Status: <span className="uppercase">{onboarding.background_check_status}</span>
+                                            </p>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Drug Test Info */}
+                            {(onboarding.drug_test_link || onboarding.drug_test_status !== 'pending') && (
+                                <div className="rounded-xl border border-sky-200 bg-sky-50 p-4 dark:border-sky-500/20 dark:bg-sky-500/5">
+                                    <div className="flex items-start gap-3">
+                                        <div>
+                                            <p className="text-sm font-medium text-sky-900 dark:text-sky-200">Drug Test</p>
+                                            {onboarding.drug_test_link && (
+                                                <a href={onboarding.drug_test_link} target="_blank" rel="noopener noreferrer"
+                                                    className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400">
+                                                    Click here to schedule your drug test appointment →
+                                                </a>
+                                            )}
+                                            {onboarding.drug_test_status !== 'pending' && (
+                                                <p className="mt-1 text-xs text-sky-600 dark:text-sky-400">
+                                                    Status: <span className="font-medium uppercase">{onboarding.drug_test_status}</span>
+                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
 
                             {!allDocsUploaded && (
                                 <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/5 dark:text-amber-300">
@@ -842,6 +1107,7 @@ function TextField({
  }) {
      const previewUrl = file ? URL.createObjectURL(file) : currentPhotoUrl;
      const [reviewOpen, setReviewOpen] = useState(false);
+     const fileInputRef = useRef<HTMLInputElement>(null);
 
      return (
          <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 dark:border-white/10 dark:bg-white/5">
@@ -850,25 +1116,38 @@ function TextField({
                  {field && <StatusPill status={field.status} />}
              </div>
              <div className="mt-4 flex items-center gap-6">
-                 <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-slate-300 bg-white dark:border-slate-600 dark:bg-white/10">
-                     {previewUrl ? (
-                         <img src={previewUrl} alt="Profile" className="h-20 w-20 rounded-full object-cover" />
-                     ) : (
-                         <Camera className="h-6 w-6 text-slate-400" />
+                 <label className="cursor-pointer" onClick={() => fileInputRef.current?.click()}>
+                     <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-dashed border-slate-300 bg-white dark:border-slate-600 dark:bg-white/10">
+                         {previewUrl ? (
+                             <img src={previewUrl} alt="Profile" className="h-20 w-20 rounded-full object-cover" />
+                         ) : (
+                             <Camera className="h-6 w-6 text-slate-400" />
+                         )}
+                     </div>
+                 </label>
+                 <div>
+                     <p className="text-xs text-slate-500">JPG, PNG up to 2MB</p>
+                     <input
+                         ref={fileInputRef}
+                         type="file"
+                         accept="image/*"
+                         className="hidden"
+                         onChange={(e) => { if (e.target.files?.[0]) onChange(e.target.files[0]); }}
+                     />
+                     {!disabled && !previewUrl && (
+                         <button
+                             type="button"
+                             onClick={() => fileInputRef.current?.click()}
+                             className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-700"
+                         >
+                             <Upload className="h-3 w-3" /> Upload Photo
+                         </button>
                      )}
                  </div>
-                     <p className="text-xs text-slate-500">JPG, PNG up to 2MB</p>
              </div>
              {field?.value && (
                  <div className="mt-4 flex items-center gap-3 border-t border-slate-200 pt-4 dark:border-white/10">
-                     <button
-                         type="button"
-                         onClick={() => setReviewOpen(o => !o)}
-                         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-white/5"
-                     >
-                         {reviewOpen ? 'Close review' : 'Review'}
-                         <ChevronDown className={`h-3 w-3 transition ${reviewOpen ? 'rotate-180' : ''}`} />
-                     </button>
+                     
                      {field?.status === 'rejected' && !reviewOpen && (
                          <span className="inline-flex items-center gap-1 text-xs text-rose-600 dark:text-rose-400">
                              <AlertCircle className="h-3 w-3" /> HR feedback available
@@ -909,11 +1188,17 @@ function DocumentCard({
 }) {
     const meta = FIELD_META[doc.id];
     const [type, setType] = useState<string>(doc.selectedType || '');
+    const [typeError, setTypeError] = useState('');
     const [isUploading, setIsUploading] = useState(false);
 
     const isReuploading = doc.status === 'rejected';
 
     const handleFile = (file: File) => {
+        if (meta.typeOptions && !type && !doc.selectedType) {
+            setTypeError('Please select a type before uploading.');
+            return;
+        }
+        setTypeError('');
         setIsUploading(true);
         const payload = meta.typeOptions ? type || doc.selectedType || '' : null;
         if (isReuploading) {
@@ -926,8 +1211,8 @@ function DocumentCard({
 
     const handleTypeChange = (v: string) => {
         setType(v);
+        setTypeError('');
         if (doc.canEdit && doc.fileName) {
-            // persist type alongside existing file
             if (isReuploading) onReupload(null, v);
             else onUpload(null, v);
         }
@@ -961,7 +1246,7 @@ function DocumentCard({
                             onValueChange={handleTypeChange}
                             disabled={!doc.canEdit}
                         >
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger className={`w-full ${typeError ? 'border-rose-500' : ''}`}>
                                 <SelectValue placeholder="— Select —" />
                             </SelectTrigger>
                             <SelectContent>
@@ -971,6 +1256,11 @@ function DocumentCard({
                             </SelectContent>
                         </Select>
                     </div>
+                    {typeError && (
+                        <p className="mt-1 flex items-center gap-1 text-xs text-rose-500">
+                            <AlertCircle className="h-3 w-3" /> {typeError}
+                        </p>
+                    )}
                 </div>
             )}
 

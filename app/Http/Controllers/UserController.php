@@ -12,11 +12,12 @@ class UserController extends Controller
 {
     public function index()
     {
-        $users = User::with('roles')->paginate(10);
+        $users = User::with('roles')->whereDoesntHave('roles', fn($q) => $q->where('name', 'Employee'))->paginate(10);
 
         $users->getCollection()->transform(function ($user) {
             return [
                 'id' => $user->id,
+                'employee_id' => $user->employee_id,
                 'name' => $user->name,
                 'email' => $user->email,
                 'roles' => $user->getRoleNames()->toArray(),

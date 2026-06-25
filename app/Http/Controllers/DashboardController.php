@@ -34,12 +34,12 @@ class DashboardController extends Controller
             // Get pending items that need attention
             $pendingItems = [];
             foreach (Onboarding::allStatusFields() as $field) {
-                $status = $onboarding->{$field . '_status'} ?? Onboarding::DOC_PENDING;
+                $status = $onboarding->getFieldStatus($field);
                 if ($status === 'rejected' || $status === 'verification_pending') {
                     $pendingItems[] = [
                         'field' => $field,
                         'status' => $status,
-                        'notes' => $onboarding->{$field . '_notes'},
+                        'notes' => $onboarding->getFieldNotes($field),
                     ];
                 }
             }
@@ -59,6 +59,11 @@ class DashboardController extends Controller
                 ],
                 'recentActivity' => $this->getEmployeeActivity($onboarding),
                 'pendingItems' => $pendingItems,
+                'user' => [
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'employee_id' => $user->employee_id,
+                ],
             ]);
         }
 

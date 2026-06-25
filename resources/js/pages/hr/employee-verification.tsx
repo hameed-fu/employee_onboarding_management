@@ -1,5 +1,5 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
     AlertCircle,
@@ -17,6 +17,7 @@ import {
     LockOpen,
     Mail,
     Phone,
+    Printer,
     Search,
     ShieldCheck,
     User,
@@ -63,6 +64,7 @@ interface Employee {
     id: number;
     name: string;
     email: string;
+    employee_id: string | null;
     department: string;
     role: string;
     joiningDate: string;
@@ -70,6 +72,12 @@ interface Employee {
     isLocked: boolean;
     personal: PersonalField[];
     documents: DocumentItem[];
+    references: Array<{ name: string; title: string; company: string; email: string; phone: string }>;
+    background_check_consent: boolean;
+    background_check_status: string;
+    drug_test_link: string | null;
+    drug_test_status: string;
+    pg_transcripts: string[];
 }
 
 interface HRProps {
@@ -99,6 +107,9 @@ const FIELD_META: Record<string, { label: string; description?: string; typeOpti
     email: { label: 'Email' },
     contact_number: { label: 'Contact Number' },
     emergency_contact: { label: 'Emergency Contact' },
+    ref1: { label: 'Reference 1' },
+    ref2: { label: 'Reference 2' },
+    ref3: { label: 'Reference 3' },
     resume: { label: 'Resume', description: 'Updated CV or resume' },
     cover_letter: { label: 'Cover Letter', description: 'Cover letter or application note' },
     ug_transcript: { label: 'UG Transcript', description: 'Undergraduate certificate & transcript', typeOptions: UG_DEGREE_OPTIONS },
@@ -112,7 +123,111 @@ const FIELD_META: Record<string, { label: string; description?: string; typeOpti
     w4_form: { label: 'W-4 Form', description: 'Federal tax withholding' },
     i9_form: { label: 'I-9 Form', description: 'Employment eligibility verification' },
     local_tax_form: { label: 'Local Tax Form', description: 'State or local tax withholding' },
+    visa: { label: 'Visa', description: 'Valid visa document (if applicable)', accept: '.pdf,.jpg,.jpeg,.png', typeOptions: ['B1/B2', 'H1B', 'L1', 'F1', 'J1', 'O1', 'TN', 'Green Card', 'Other'] },
+    work_authorization: { label: 'Work Authorization', description: 'Proof of authorization to work in country', accept: '.pdf,.jpg,.jpeg,.png' },
 };
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   PRINT HELPERS
+   ────────────────────────────────────────────────────────────────────────── */
+const STATUS_LABELS: Record<FieldStatus, string> = {
+    pending: 'Pending',
+    verification_pending: 'Uploaded / To Review',
+    verified: 'Verified',
+    rejected: 'Re-upload Pending',
+};
+
+function printEmployee(employee: Employee): void {
+    const w = window.open('', '_blank');
+    if (!w) return;
+
+    const statusRow = (label: string, status: FieldStatus) => `
+        <tr>
+            <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;">${label}</td>
+            <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;">
+                <span style="display:inline-block;padding:2px 10px;border-radius:999px;font-size:11px;font-weight:600;${
+                    status === 'verified' ? 'background:#d1fae5;color:#065f46;' :
+                    status === 'verification_pending' ? 'background:#fef3c7;color:#92400e;' :
+                    status === 'rejected' ? 'background:#ffe4e6;color:#9f1239;' :
+                    'background:#f1f5f9;color:#475569;'
+                }">${STATUS_LABELS[status]}</span>
+            </td>
+        </tr>`;
+
+    const contactField = employee.personal.find(f => f.id === 'contact_number');
+    const emailField = employee.personal.find(f => f.id === 'email');
+
+    const docRows = [...employee.documents].map(d => {
+        const meta = FIELD_META[d.id];
+        return statusRow(meta?.label || d.id, d.status);
+    }).join('');
+
+    const personalRows = employee.personal
+        .filter(f => f.id !== 'photo' && f.id !== 'email' && f.id !== 'contact_number' && f.id !== 'emergency_contact')
+        .map(f => statusRow(FIELD_META[f.id]?.label || f.id, f.status)).join('');
+
+    const photoField = employee.personal.find(f => f.id === 'photo');
+    const emergencyField = employee.personal.find(f => f.id === 'emergency_contact');
+
+    w.document.write(`<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>${employee.name} - Onboarding Print</title>
+<style>
+    body { font-family: -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; margin:0; padding:24px; color:#1e293b; }
+    table { width:100%; border-collapse:collapse; margin-top:12px; }
+    th { text-align:left; padding:8px 12px; border-bottom:2px solid #1e293b; font-size:11px; text-transform:uppercase; letter-spacing:0.05em; color:#64748b; }
+    h2 { font-size:18px; margin:24px 0 4px; color:#1e293b; border-bottom:1px solid #e2e8f0; padding-bottom:8px; }
+    h1 { font-size:24px; margin:0; }
+    .header { display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #1e293b; padding-bottom:16px; margin-bottom:16px; }
+    .contact { font-size:13px; color:#64748b; margin-top:4px; }
+    .footer { margin-top:32px; padding-top:16px; border-top:1px solid #e2e8f0; font-size:11px; color:#94a3b8; text-align:center; }
+    @media print { body { padding:12px; } }
+</style></head>
+<body>
+    <div class="header">
+        <div>
+            <h1>${employee.name}</h1>
+            <div class="contact">
+                ${emailField?.value || employee.email}${contactField?.value ? ' &middot; ' + contactField.value : ''}
+            </div>
+        </div>
+        <div style="text-align:right;font-size:12px;color:#64748b;">
+            ID #${String(employee.id).padStart(5,'0')}<br>
+            ${employee.role ?? employee.department}
+        </div>
+    </div>
+
+    <h2>Personal Information</h2>
+    <table>
+        <thead><tr><th style="width:220px">Field</th><th>Status</th></tr></thead>
+        <tbody>
+            ${personalRows}
+            ${contactField ? statusRow('Contact Number', contactField.status) : ''}
+            ${emailField ? statusRow('Email', emailField.status) : ''}
+            ${photoField ? statusRow('Profile Photo', photoField.status) : ''}
+            ${emergencyField ? statusRow('Emergency Contact', emergencyField.status) : ''}
+        </tbody>
+    </table>
+
+    <h2>Documents</h2>
+    <table>
+        <thead><tr><th style="width:220px">Document</th><th>Status</th></tr></thead>
+        <tbody>
+            ${docRows || '<tr><td colspan="2" style="padding:12px;text-align:center;color:#94a3b8;font-size:13px;">No documents</td></tr>'}
+        </tbody>
+    </table>
+
+    <div class="footer">
+        Printed from ${document.title} &middot; ${new Date().toLocaleDateString('en-US', { year:'numeric', month:'long', day:'numeric', hour:'2-digit', minute:'2-digit' })}
+    </div>
+    <script>window.print();window.close();</script>
+</body></html>`);
+    w.document.close();
+}
+
+function printAllEmployees(employees: Employee[]): void {
+    window.open('/hr/employees/print', '_blank');
+}
 
 const PERSONAL_ICONS: Record<string, typeof User> = {
     first_name: User,
@@ -149,10 +264,41 @@ export default function HrEmployeeVerification() {
     const [notes, setNotes] = useState<Record<string, string>>({});
     const [processing, setProcessing] = useState<string | null>(null);
 
+    const listRef = useRef<HTMLDivElement>(null);
+
     const selectedEmployee = useMemo(
         () => employees.find(e => e.id === selectedEmployeeId) ?? null,
         [employees, selectedEmployeeId],
     );
+
+    useEffect(() => {
+    if (!selectedEmployeeId) return;
+    const container = listRef.current;
+    if (!container) return;
+
+    // wait for paint (esp. on redirect / first mount)
+    const id = requestAnimationFrame(() => {
+        const el = document.getElementById(`employee-${selectedEmployeeId}`);
+        if (!el) return;
+        // offset of el relative to the scroll container, regardless of positioned ancestors
+        const offsetWithinContainer = el.offsetTop - container.offsetTop;
+        const scrollTarget =
+            offsetWithinContainer - container.clientHeight / 2 + el.clientHeight / 2;
+        container.scrollTo({ top: Math.max(0, scrollTarget), behavior: 'smooth' });
+    });
+
+    return () => cancelAnimationFrame(id);
+}, [selectedEmployeeId]);
+
+useEffect(() => {
+    if (!selectedEmployeeId) return;
+    const id = requestAnimationFrame(() => {
+        document
+            .getElementById(`employee-${selectedEmployeeId}`)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    return () => cancelAnimationFrame(id);
+}, [selectedEmployeeId]);
 
     const actionLabels: Record<string, string> = {
         verify: 'verified',
@@ -269,44 +415,52 @@ export default function HrEmployeeVerification() {
         <>
             <Head title="Employee Verification" /> 
 
-            <div className="font-sans-tight min-h-full bg-[#FAFAF7] dark:bg-[#0B0B0C]">
+            <div className="font-sans-tight  bg-[#FAFAF7] dark:bg-[#0B0B0C]">
                 <div className="mx-auto max-w-[1480px] px-6 py-8 lg:px-10 lg:py-12">
                     {/* ── HEADER ─────────────────────────────────────────────────────── */}
                     <header className="mb-10 lg:mb-14">
                         <div className="flex flex-wrap items-end justify-between gap-6 border-b border-slate-900/10 pb-8 dark:border-white/10">
                             <div className="max-w-2xl">
-                                <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-slate-900/10 bg-white px-3 py-1 text-[11px] font-medium uppercase tracking-[0.14em] text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-slate-400">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                                    HR Console · Verification
-                                </div>
+                                
                                 <h1 className="font-display text-5xl font-medium leading-[1.05] tracking-tight text-slate-900 dark:text-white lg:text-6xl">
                                     Document
                                     <span className="ml-3 italic text-slate-500 dark:text-slate-400">Verification.</span>
                                 </h1>
                                 <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-slate-600 dark:text-slate-400">
-                                    Review onboarding submissions, approve compliant documents,
+                                    Review onboarding submissions, approve documents,
                                     and request clarifications — all in one place.
                                 </p>
                             </div>
 
-                            <div className="flex items-center gap-4 rounded-2xl border border-slate-900/10 bg-white px-6 py-3 dark:border-white/10 dark:bg-[#0B0B0C]">
-                                <div className="flex items-center gap-2">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                                    <span className="font-mono-tight text-[11px] uppercase tracking-[0.16em] text-slate-500">To review</span>
-                                    <span className="font-display text-lg font-medium tabular-nums text-slate-900 dark:text-white">{pageStats.toReview}</span>
+                            <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-4 rounded-2xl border border-slate-900/10 bg-white px-6 py-3 dark:border-white/10 dark:bg-[#0B0B0C]">
+                                    <div className="flex items-center gap-2">
+                                        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                        <span className="font-mono-tight text-[11px] uppercase tracking-[0.16em] text-slate-500">To review</span>
+                                        <span className="font-display text-lg font-medium tabular-nums text-slate-900 dark:text-white">{pageStats.toReview}</span>
+                                    </div>
+                                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                                    <div className="flex items-center gap-2">
+                                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                        <span className="font-mono-tight text-[11px] uppercase tracking-[0.16em] text-slate-500">Verified</span>
+                                        <span className="font-display text-lg font-medium tabular-nums text-slate-900 dark:text-white">{pageStats.verified}</span>
+                                    </div>
+                                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                                    <div className="flex items-center gap-2">
+                                        <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                                        <span className="font-mono-tight text-[11px] uppercase tracking-[0.16em] text-slate-500">Total</span>
+                                        <span className="font-display text-lg font-medium tabular-nums text-slate-900 dark:text-white">{meta.total}</span>
+                                    </div>
                                 </div>
-                                <span className="text-slate-300 dark:text-slate-600">·</span>
-                                <div className="flex items-center gap-2">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                                    <span className="font-mono-tight text-[11px] uppercase tracking-[0.16em] text-slate-500">Verified</span>
-                                    <span className="font-display text-lg font-medium tabular-nums text-slate-900 dark:text-white">{pageStats.verified}</span>
-                                </div>
-                                <span className="text-slate-300 dark:text-slate-600">·</span>
-                                <div className="flex items-center gap-2">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-                                    <span className="font-mono-tight text-[11px] uppercase tracking-[0.16em] text-slate-500">Total</span>
-                                    <span className="font-display text-lg font-medium tabular-nums text-slate-900 dark:text-white">{meta.total}</span>
-                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => printAllEmployees(employees)}
+                                    className="inline-flex items-center gap-2 rounded-2xl border border-slate-900/10 bg-white px-5 py-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-white/10 dark:bg-[#0B0B0C] dark:text-slate-300 dark:hover:bg-white/5"
+                                    title="Print all employees"
+                                >
+                                    <Printer className="h-4 w-4" />
+                                    Print All
+                                </button>
                             </div>
                         </div>
                     </header>
@@ -361,7 +515,7 @@ export default function HrEmployeeVerification() {
                                             )}
                                         </div>
                                     </div>
-                                    <div className="max-h-[calc(100vh-340px)] overflow-y-auto">
+                                    <div ref={listRef} className="max-h-[calc(100vh-340px)] overflow-y-auto">
                                         {filteredEmployees.length === 0 && (
                                             <div className="flex flex-col items-center px-4 py-16">
                                                 <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 dark:bg-white/5">
@@ -390,6 +544,7 @@ export default function HrEmployeeVerification() {
                                             return (
                                                 <button
                                                     key={employee.id}
+                                                    id={`employee-${employee.id}`}
                                                     type="button"
                                                     onClick={() => selectEmployee(employee.id)}
                                                     className={`group relative block w-full border-b border-slate-900/5 px-5 py-4 text-left transition last:border-b-0 dark:border-white/5 ${isSelected
@@ -659,6 +814,7 @@ function EmployeeDetail({
                             <div>
                                 <p className="font-mono-tight text-[11px] uppercase tracking-[0.16em] text-slate-500">
                                     Candidate · ID #{String(employee.id).padStart(5, '0')}
+                                    {employee.employee_id && <span className="ml-2">· Emp ID: {employee.employee_id}</span>}
                                 </p>
                                 <h2 className="font-display mt-1 text-3xl font-medium leading-tight tracking-tight text-slate-900 dark:text-white lg:text-4xl">
                                     {employee.name}
@@ -683,19 +839,30 @@ function EmployeeDetail({
 
                         <div className="flex flex-col items-end gap-4">
                             <ProgressRing percent={stats.progress} verified={stats.verified} total={stats.total} />
-                            <button
-                                type="button"
-                                onClick={onLockToggle}
-                                disabled={!employee.isLocked && !canVerifyAll}
-                                className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${employee.isLocked
-                                        ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20'
-                                        : 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100'
-                                    }`}
-                                title={employee.isLocked ? 'Unlock submission so the employee can edit' : canVerifyAll ? 'Lock — employee cannot edit further' : 'Verify all items before locking'}
-                            >
-                                {employee.isLocked ? <LockOpen className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                                {employee.isLocked ? 'Unlock submission' : 'Lock submission'}
-                            </button>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => printEmployee(employee)}
+                                    className="inline-flex items-center gap-2 rounded-lg border border-slate-900/10 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 dark:hover:bg-white/10"
+                                    title="Print employee details"
+                                >
+                                    <Printer className="h-3.5 w-3.5" />
+                                    Print
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={onLockToggle}
+                                    disabled={!employee.isLocked && !canVerifyAll}
+                                    className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${employee.isLocked
+                                            ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20'
+                                            : 'bg-slate-900 text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100'
+                                        }`}
+                                    title={employee.isLocked ? 'Unlock submission so the employee can edit' : canVerifyAll ? 'Lock — employee cannot edit further' : 'Verify all items before locking'}
+                                >
+                                    {employee.isLocked ? <LockOpen className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                                    {employee.isLocked ? 'Unlock submission' : 'Lock submission'}
+                                </button>
+                            </div>
                         </div>
                     </div>
 
@@ -767,6 +934,103 @@ function EmployeeDetail({
                     onReject={onRejectField}
                     onToggleReupload={onToggleFieldReupload}
                 />
+            )}
+
+            {/* Reference Contacts */}
+            {showPersonal && employee.references && employee.references.length > 0 && (
+                <>
+                    <SectionHeader
+                        eyebrow="Reference Contacts"
+                        title="Professional References"
+                        subtitle="Employee-provided references for background verification."
+                        count={employee.references.length}
+                    />
+                    <div className="overflow-hidden rounded-2xl border border-slate-900/10 bg-white dark:border-white/10 dark:bg-white/[0.03]">
+                        <div className="divide-y divide-slate-900/5 dark:divide-white/5">
+                            {employee.references.map((ref, idx) => (
+                                <div key={idx} className="p-5">
+                                    <div className="flex items-start gap-3">
+                                        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900/5 text-slate-600 dark:bg-white/5 dark:text-slate-300">
+                                            <User className="h-4 w-4" />
+                                        </div>
+                                        <div className="min-w-0 flex-1">
+                                            <p className="font-mono-tight text-[10px] uppercase tracking-[0.16em] text-slate-400">Reference {idx + 1}</p>
+                                            <p className="mt-0.5 text-sm font-medium text-slate-900 dark:text-white">{ref.name}</p>
+                                            <div className="mt-2 space-y-0.5 text-xs text-slate-600 dark:text-slate-400">
+                                                {ref.title && <p><span className="font-medium text-slate-500">Title:</span> {ref.title}</p>}
+                                                {ref.company && <p><span className="font-medium text-slate-500">Company:</span> {ref.company}</p>}
+                                                {ref.email && <p><span className="font-medium text-slate-500">Email:</span> {ref.email}</p>}
+                                                {ref.phone && <p><span className="font-medium text-slate-500">Phone:</span> {ref.phone}</p>}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </>
+            )}
+
+            {/* Background Check & Drug Test */}
+            {showPersonal && (
+                <SectionHeader
+                    eyebrow="Section 1b"
+                    title="Background Check & Drug Test"
+                    subtitle="Compliance and screening status."
+                    count={[employee.background_check_consent !== undefined, !!employee.background_check_status, !!employee.drug_test_link, !!employee.drug_test_status].filter(Boolean).length}
+                />
+            )}
+            {showPersonal && (
+                <div className="overflow-hidden rounded-2xl border border-slate-900/10 bg-white dark:border-white/10 dark:bg-white/[0.03]">
+                    <div className="divide-y divide-slate-900/5 dark:divide-white/5">
+                        <div className="flex items-center gap-4 p-5">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900/5 text-slate-600 dark:bg-white/5 dark:text-slate-300">
+                                <ShieldCheck className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <p className="font-mono-tight text-[10px] uppercase tracking-[0.16em] text-slate-400">Background Check Consent</p>
+                                <p className="mt-0.5 text-sm font-medium text-slate-900 dark:text-white">
+                                    {employee.background_check_consent ? 'Accepted' : 'Pending'}
+                                </p>
+                            </div>
+                        </div>
+                        {employee.background_check_status && (
+                            <div className="flex items-center gap-4 p-5">
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900/5 text-slate-600 dark:bg-white/5 dark:text-slate-300">
+                                    <ShieldCheck className="h-4 w-4" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                    <p className="font-mono-tight text-[10px] uppercase tracking-[0.16em] text-slate-400">Background Check Result</p>
+                                    <p className="mt-0.5 text-sm font-medium text-slate-900 dark:text-white capitalize">{employee.background_check_status}</p>
+                                </div>
+                            </div>
+                        )}
+                        {employee.drug_test_link && (
+                            <div className="flex items-center gap-4 p-5">
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900/5 text-slate-600 dark:bg-white/5 dark:text-slate-300">
+                                    <FileText className="h-4 w-4" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                    <p className="font-mono-tight text-[10px] uppercase tracking-[0.16em] text-slate-400">Drug Test Report</p>
+                                    <a href={employee.drug_test_link} target="_blank" rel="noopener noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-sm font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300">
+                                        View Report <ArrowUpRight className="h-3 w-3" />
+                                    </a>
+                                </div>
+                            </div>
+                        )}
+                        {employee.drug_test_status && (
+                            <div className="flex items-center gap-4 p-5">
+                                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900/5 text-slate-600 dark:bg-white/5 dark:text-slate-300">
+                                    <FileText className="h-4 w-4" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                    <p className="font-mono-tight text-[10px] uppercase tracking-[0.16em] text-slate-400">Drug Test Status</p>
+                                    <p className="mt-0.5 text-sm font-medium text-slate-900 dark:text-white capitalize">{employee.drug_test_status}</p>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
             )}
 
             {/* Onboarding Documents */}

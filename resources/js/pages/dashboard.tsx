@@ -56,6 +56,11 @@ interface DashboardProps {
         value: number;
         count: number;
     }>;
+    user?: {
+        name: string;
+        email: string;
+        employee_id: string | null;
+    };
 }
 
 const FIELD_LABELS: Record<string, string> = {
@@ -67,6 +72,9 @@ const FIELD_LABELS: Record<string, string> = {
     email: 'Email',
     contact_number: 'Contact Number',
     emergency_contact: 'Emergency Contact',
+    ref1: 'Reference 1',
+    ref2: 'Reference 2',
+    ref3: 'Reference 3',
     resume: 'Resume',
     cover_letter: 'Cover Letter',
     ug_transcript: 'UG Transcript',
@@ -75,6 +83,8 @@ const FIELD_LABELS: Record<string, string> = {
     government_id_2: 'Government ID 2',
     passport: 'Passport',
     work_history: 'Work History',
+    visa: 'Visa',
+    work_authorization: 'Work Authorization',
     offer_letter: 'Offer Letter',
     direct_deposit: 'Direct Deposit',
     w4_form: 'W-4 Form',
@@ -83,7 +93,7 @@ const FIELD_LABELS: Record<string, string> = {
 };
 
 export default function Dashboard() {
-    const { stats, recentActivity, pendingItems, departmentStats } = usePage<DashboardProps>().props;
+    const { stats, recentActivity, pendingItems, departmentStats, user } = usePage<DashboardProps>().props;
     const isEmployeeView = stats && 'totalFields' in stats;
 
     if (!stats) {
@@ -106,7 +116,7 @@ export default function Dashboard() {
             <Head title="Dashboard" />
             <div className="flex h-full flex-1 flex-col gap-6 overflow-x-auto rounded-xl p-4">
                 {isEmployeeView ? (
-                    <EmployeeDashboard stats={stats} recentActivity={recentActivity} pendingItems={pendingItems || []} />
+                    <EmployeeDashboard stats={stats} recentActivity={recentActivity} pendingItems={pendingItems || []} user={user} />
                 ) : (
                     <HRDashboard stats={stats} recentActivity={recentActivity} departmentStats={departmentStats || []} />
                 )}
@@ -115,7 +125,7 @@ export default function Dashboard() {
     );
 }
 
-function EmployeeDashboard({ stats, recentActivity, pendingItems }: { stats: NonNullable<DashboardProps['stats']>; recentActivity: DashboardProps['recentActivity']; pendingItems: NonNullable<DashboardProps['pendingItems']> }) {
+function EmployeeDashboard({ stats, recentActivity, pendingItems, user }: { stats: NonNullable<DashboardProps['stats']>; recentActivity: DashboardProps['recentActivity']; pendingItems: NonNullable<DashboardProps['pendingItems']>; user?: DashboardProps['user'] }) {
     const stepLabels = ['Personal Information', 'Onboarding Documents', 'Employment Documents', 'Policy Sign-off'];
     const currentStepLabel = stepLabels[(stats.currentStep || 1) - 1] || 'Personal Information';
 
@@ -132,8 +142,12 @@ function EmployeeDashboard({ stats, recentActivity, pendingItems }: { stats: Non
             {/* Welcome header */}
             <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                    <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Your Onboarding Progress</h1>
+                    <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+                        Welcome{user?.name ? `, ${user.name.split(' ')[0]}` : ''}!
+                    </h1>
                     <p className="mt-1 text-sm text-slate-500">
+                        {user?.employee_id && <span className="font-mono text-indigo-600 dark:text-indigo-400">{user.employee_id}</span>}
+                        {user?.employee_id && ' · '}
                         Step {stats.currentStep}: {currentStepLabel}
                         {stats.submittedAt && ` · Submitted ${new Date(stats.submittedAt).toLocaleDateString()}`}
                     </p>

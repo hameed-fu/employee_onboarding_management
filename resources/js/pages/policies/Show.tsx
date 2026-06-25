@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import { ArrowLeft, FileText } from 'lucide-react';
 
 interface Policy {
@@ -10,17 +10,32 @@ interface Policy {
 }
 
 export default function PolicyShow({ policy }: { policy: Policy }) {
+    const { auth } = usePage<{ auth: { is_employee: boolean } }>().props;
+
     return (
         <>
             <Head title={policy.title} />
             <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8">
-                <Link
-                    href="/employee/onboarding"
-                    className="mb-8 inline-flex items-center gap-2 text-sm font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
-                >
-                    <ArrowLeft className="h-4 w-4" />
-                    Back to Onboarding
-                </Link>
+                {auth.is_employee && (
+                    <Link
+                        href="/employee/onboarding"
+                        className="mb-8 inline-flex items-center gap-2 text-sm font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+                    >
+                        <ArrowLeft className="h-4 w-4" />
+                        Back to Onboarding
+                    </Link>
+                )}
+
+                {!auth.is_employee && (
+                    <Link
+                        href="/hr/policies"
+                        className="mb-8 inline-flex items-center gap-2 text-sm font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+                    >
+                        <ArrowLeft className="h-4 w-4" />
+                        Go back to policies
+                    </Link>
+                )}
+
 
                 <div className="rounded-2xl border border-slate-200 bg-white p-8 dark:border-white/10 dark:bg-white/5">
                     <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-xl bg-linear-to-br from-indigo-500 to-purple-500 text-white">

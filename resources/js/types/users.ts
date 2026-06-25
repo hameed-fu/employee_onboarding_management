@@ -1,5 +1,6 @@
 export interface User {
     id: number;
+    employee_id: string | null;
     name: string;
     email: string;
     roles: string[];

@@ -1,0 +1,57 @@
+Solve updates on employee onboarding
+---------------------------------
+Show Employee Id
+--
+Instead of simple  numbers like 1, 2, 3: 
+Make it like 
+SGE001 for Employee
+SGH001 for HR 
+SGA001 for Admin
+
+
+Add new item in In employee personal details
+--
+Employee has to fill Thee references contact and collect:
+
+Name
+Title
+Company
+Email
+Ph Number
+
+And all the three referenced personal and cc to HR should get an get an auto generated email like 
+
+Good day, 
+
+[Employee Name] has requested your reference for a job at Solve Technology & Research, Inc. (Solve Global).
+
+Please do the needful by providing a brief reference via the link below or by replying directly to this email with your feedback on [Employee Name]’s past performance, skills, and work ethic.
+
+Thank you for your time and assistance.
+
+Best regards,
+
+Human Resources Department
+Solve Technology & Research, Inc.
+
+
+
+Add new item in Onboarding Documents
+--
+1. Add Visa
+2. Work Authorization docs (Authorised to work in country)
+3. Option to and multiple PG Transcript for employees
+4. Background check approval concent
+   	- TEXT: (I authorize the company to conduct a background check, including criminal, employment, and education verification, as permitted by law.)
+	- (Hr complete the background check process and update the status in HR dashboard and employees can see the background check results check on above things like including criminal, employment, and education verification)
+
+5. Drug test appointment link
+	- This has to be updated by HR and employee can see this link and card and employee has to click the link and complete the formalities.
+	- And when HR get the Drug test report, HR updates status of the test result, which employee can see, like passed, failed etc.
+
+6. Store and Show Policy Accepted date and lock the accepted status and date it for employee and show accepted on date
+
+7. Provide employee email access link on sidebar menu for HR and Employee and Admin URL: http://webmail.solve-global.com/
+
+8. OTP or 2FA Auth protection using third-party apps for login
+

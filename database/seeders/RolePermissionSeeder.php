@@ -12,7 +12,7 @@ class RolePermissionSeeder extends Seeder
 {
     public function run()
     {
-        $modules = ['User', 'Role', 'Onboarding', 'Document', 'Dashboard'];
+        $modules = ['User', 'Role', 'Onboarding', 'Document', 'Dashboard', 'Employee', 'Employee Verification'];
         $actions = ['view', 'edit', 'delete', 'create'];
 
         foreach ($modules as $module) {
@@ -41,6 +41,11 @@ class RolePermissionSeeder extends Seeder
             'Document edit',
             'User view',
             'Dashboard view',
+            'Employee view',
+            'Employee create',
+            'Employee edit',
+            'Employee Verification view',
+            'Employee Verification edit',
         ]);
 
         $employeeRole = Role::firstOrCreate(['name' => 'Employee', 'guard_name' => 'web']);

@@ -144,7 +144,7 @@ export default function Users({ users }: { users: PaginatedUsers }) {
                                         <TableHead className="font-medium text-slate-600 dark:text-slate-300">
                                             <div className="flex items-center gap-2">
                                                 <Hash className="size-3.5" />
-                                                ID
+                                                Employee ID
                                             </div>
                                         </TableHead>
                                         <TableHead className="font-medium text-slate-600 dark:text-slate-300">
@@ -183,8 +183,8 @@ export default function Users({ users }: { users: PaginatedUsers }) {
                                                 key={user.id}
                                                 className="border-border/40 transition-colors hover:bg-sky-50/30 dark:hover:bg-slate-800/30"
                                             >
-                                                <TableCell className="font-mono text-sm text-muted-foreground">
-                                                    #{(users.from ?? 0) + index}
+                                                <TableCell className="font-mono text-sm font-semibold text-indigo-600 dark:text-indigo-400">
+                                                    {user.employee_id || `#${(users.from ?? 0) + index}`}
                                                 </TableCell>
                                                 <TableCell>
                                                     <div className="flex items-center gap-3">

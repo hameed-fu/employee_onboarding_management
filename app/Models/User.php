@@ -14,7 +14,7 @@ class User extends Authenticatable
 {
     use HasFactory, Notifiable, TwoFactorAuthenticatable, HasRoles;
 
-    protected $fillable = ['name', 'email', 'password', 'is_active'];
+    protected $fillable = ['name', 'email', 'password', 'is_active', 'employee_id'];
 
     protected $hidden = ['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'];
 
@@ -26,6 +26,35 @@ class User extends Authenticatable
             'two_factor_confirmed_at' => 'datetime',
             'is_active' => 'boolean',
         ];
+    }
+
+    protected static function boot(): void
+    {
+        parent::boot();
+
+        static::created(function (User $user) {
+            if (empty($user->employee_id)) {
+                $user->employee_id = static::generateEmployeeId($user);
+                $user->saveQuietly();
+            }
+        });
+    }
+
+    public static function generateEmployeeId(self $user): string
+    {
+        $prefix = match (true) {
+            $user->hasRole('Admin') => 'SGA',
+            $user->hasRole('HR Admin') => 'SGH',
+            default => 'SGE',
+        };
+
+        $last = self::where('employee_id', 'like', "{$prefix}%")
+            ->orderBy('employee_id', 'desc')
+            ->value('employee_id');
+
+        $next = $last ? (int) substr($last, 3) + 1 : 1;
+
+        return $prefix . str_pad((string) $next, 3, '0', STR_PAD_LEFT);
     }
 
     public function onboarding(): HasOne

@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { BookOpen, FileCheck, LayoutGrid, Settings, Shield, Upload, Users } from 'lucide-react';
+import { BookOpen, ExternalLink, FileCheck, LayoutGrid, Mail, Settings, Shield, Upload, Users } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
@@ -25,6 +25,12 @@ const employeeNavItems: NavItem[] = [
         title: 'My Onboarding',
         href: '/employee/onboarding',
         icon: Upload,
+    },
+    {
+        title: 'Email',
+        href: 'http://webmail.solve-global.com/',
+        icon: Mail,
+        external: true,
     },
     {
         title: 'Settings',
@@ -53,15 +59,32 @@ const adminNavItems: NavItem[] = [
         permission: 'Role view',
     },
     {
-        title: 'Employee Verification',
-        href: '/hr/employee-verification',
+        title: 'Onboarding',
         icon: FileCheck,
         permission: 'Onboarding view',
+        children: [
+            {
+                title: 'Employees',
+                href: '/hr/employees',
+                permission: 'Employee view',
+            },
+            {
+                title: 'Employee Verification',
+                href: '/hr/employee-verification',
+                permission: 'Employee Verification view',
+            },
+        ],
     },
     {
         title: 'Policies',
         href: '/hr/policies',
         icon: BookOpen,
+    },
+    {
+        title: 'Email',
+        href: 'http://webmail.solve-global.com/',
+        icon: Mail,
+        external: true,
     },
     {
         title: 'Settings',
@@ -88,14 +111,22 @@ export function AppSidebar() {
 
     const navItems = isEmployee ? employeeNavItems : adminNavItems;
 
-    const mainNavItems = navItems.filter((item) => {
-        // Hide User Management from HR-only roles
-        if (item.title === 'User Management' && isHrAdmin && !permissions.includes('Admin')) {
-            return false;
-        }
-        if (!item.permission) return true;
-        return permissions.includes(item.permission);
-    });
+    const hasPermission = (permission?: string) => {
+        if (!permission) return true;
+        return permissions.includes(permission);
+    };
+
+    const mainNavItems = navItems
+        .filter((item) => {
+            if (item.title === 'User Management' && isHrAdmin && !permissions.includes('Admin')) {
+                return false;
+            }
+            return hasPermission(item.permission);
+        })
+        .map((item) => ({
+            ...item,
+            children: item.children?.filter((child) => hasPermission(child.permission)),
+        }));
 
     return (
         <Sidebar collapsible="icon" variant="inset">

@@ -34,6 +34,11 @@ class Onboarding extends Model
         'home_address', 'email', 'contact_number',
         'emergency_contact_name', 'emergency_contact_number',
 
+        // Reference contacts
+        'ref1_name', 'ref1_title', 'ref1_company', 'ref1_email', 'ref1_phone',
+        'ref2_name', 'ref2_title', 'ref2_company', 'ref2_email', 'ref2_phone',
+        'ref3_name', 'ref3_title', 'ref3_company', 'ref3_email', 'ref3_phone',
+
         // Onboarding documents
         'resume_path', 'cover_letter_path',
         'ug_degree', 'ug_transcript_path',
@@ -41,6 +46,11 @@ class Onboarding extends Model
         'government_id_1_type', 'government_id_1_path',
         'government_id_2_type', 'government_id_2_path',
         'passport_path', 'work_history_path',
+        'visa_path', 'visa_type',
+        'work_authorization_path',
+        'pg_transcripts',
+        'background_check_consent', 'background_check_status',
+        'drug_test_link', 'drug_test_status',
 
         // Employment documents
         'offer_letter_path', 'direct_deposit_path',
@@ -63,6 +73,8 @@ class Onboarding extends Model
         'locked_at' => 'datetime',
         'verified_at' => 'datetime',
         'date_of_birth' => 'date',
+        'background_check_consent' => 'boolean',
+        'pg_transcripts' => 'array',
     ];
 
     public const STATUS_DRAFT = 'draft';
@@ -85,14 +97,16 @@ class Onboarding extends Model
     public static array $personalFields = [
         'first_name', 'last_name', 'date_of_birth', 'photo',
         'home_address', 'email', 'contact_number', 'emergency_contact',
+        'ref1', 'ref2', 'ref3',
     ];
 
-    /** Onboarding Documents — 8 items per spec. */
+    /** Onboarding Documents — 11 items per spec. */
     public static array $onboardingDocFields = [
         'resume', 'cover_letter',
         'ug_transcript', 'pg_transcript',
         'government_id_1', 'government_id_2',
         'passport', 'work_history',
+        'visa', 'work_authorization',
     ];
 
     /** Employment Documents — 5 items per spec. */
@@ -106,6 +120,7 @@ class Onboarding extends Model
         'pg_transcript' => 'pg_degree',
         'government_id_1' => 'government_id_1_type',
         'government_id_2' => 'government_id_2_type',
+        'visa' => 'visa_type',
     ];
 
     /** All document fields that store a file path. */
@@ -121,7 +136,7 @@ class Onboarding extends Model
     /** File fields per step — used to compute which step the user should be on. */
     public static array $stepFileFields = [
         1 => ['photo'],
-        2 => ['resume', 'cover_letter', 'ug_transcript', 'pg_transcript', 'government_id_1', 'government_id_2', 'passport', 'work_history'],
+        2 => ['resume', 'cover_letter', 'ug_transcript', 'pg_transcript', 'government_id_1', 'government_id_2', 'passport', 'work_history', 'visa', 'work_authorization'],
         3 => ['offer_letter', 'direct_deposit', 'w4_form', 'i9_form', 'local_tax_form'],
         4 => [],
     ];
